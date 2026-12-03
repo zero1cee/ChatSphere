@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/lib/storage.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/lib/storage.js')>();
   const uploadObject = vi.fn(async () => undefined);
-  const deleteObject = vi.fn(async () => undefined);
+  const deleteObject = vi.fn(async (_storageKey: string) => undefined);
 
   return {
     ...actual,

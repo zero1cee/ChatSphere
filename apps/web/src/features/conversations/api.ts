@@ -12,7 +12,7 @@ import type {
   UserSearchData,
 } from '@chatsphere/shared';
 
-import { apiRequest } from '@/lib/api-client';
+import { apiRequest, apiUpload } from '@/lib/api-client';
 
 export function fetchConversations(): Promise<ConversationListData> {
   return apiRequest<ConversationListData>('/api/conversations');
@@ -91,5 +91,25 @@ export function changePassword(input: ChangePasswordInput): Promise<void> {
   return apiRequest<void>('/api/users/me/password', {
     method: 'POST',
     body: input,
+  });
+}
+
+export function uploadProfileAvatar(file: File): Promise<UpdateProfileData> {
+  return apiUpload<UpdateProfileData>('/api/users/me/avatar', file);
+}
+
+export function deleteProfileAvatar(): Promise<UpdateProfileData> {
+  return apiRequest<UpdateProfileData>('/api/users/me/avatar', {
+    method: 'DELETE',
+  });
+}
+
+export function uploadGroupAvatar(conversationId: string, file: File): Promise<ConversationData> {
+  return apiUpload<ConversationData>(`/api/conversations/${conversationId}/avatar`, file);
+}
+
+export function deleteGroupAvatar(conversationId: string): Promise<ConversationData> {
+  return apiRequest<ConversationData>(`/api/conversations/${conversationId}/avatar`, {
+    method: 'DELETE',
   });
 }

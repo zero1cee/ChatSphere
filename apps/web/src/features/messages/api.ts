@@ -33,6 +33,21 @@ export async function fetchMessagePage(
   };
 }
 
+export async function fetchMessagesAfter(
+  conversationId: string,
+  after: string,
+): Promise<MessagePage> {
+  const params = new URLSearchParams({ limit: '50', after });
+  const payload = await apiRequestWithMeta<MessageListData, MessageListMeta>(
+    `/api/conversations/${conversationId}/messages?${params.toString()}`,
+  );
+
+  return {
+    messages: payload.data.messages,
+    meta: payload.meta ?? emptyMeta,
+  };
+}
+
 export function editMessageRequest(
   messageId: string,
   content: string,

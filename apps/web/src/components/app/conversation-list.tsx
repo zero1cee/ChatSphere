@@ -23,6 +23,7 @@ function ConversationItem({
   const preview = getConversationPreview(conversation, currentUserId);
   const other = conversation.type === 'DIRECT' ? getOtherMember(conversation, currentUserId) : null;
   const avatarName = other?.user.name ?? title;
+  const avatarUrl = other ? other.user.avatarUrl : conversation.avatarUrl;
   const lastMessage = conversation.lastMessage;
   const { presence } = useSocket();
   const otherOnline = other ? presence[other.userId]?.online : undefined;
@@ -36,7 +37,7 @@ function ConversationItem({
         active ? 'bg-muted text-foreground' : 'hover:bg-muted/70',
       )}
     >
-      <UserAvatar name={avatarName} online={other ? otherOnline : undefined} />
+      <UserAvatar name={avatarName} src={avatarUrl} online={other ? otherOnline : undefined} />
       <span className="min-w-0 flex-1">
         <span className="flex items-center justify-between gap-2">
           <span className="truncate text-sm font-medium">{title}</span>

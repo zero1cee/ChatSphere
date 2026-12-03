@@ -11,12 +11,15 @@ import { sendSuccess } from '../../lib/api-response.js';
 import { AppError } from '../../lib/errors.js';
 import { createRateLimiter } from '../../lib/rate-limit.js';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
+import { avatarUpload, avatarUploadLimiter } from '../avatars/avatars.routes.js';
 import {
   changePassword,
+  deleteUserAvatar,
   getCurrentUser,
   getPublicUser,
   searchUsers,
   updateProfile,
+  updateUserAvatar,
 } from './users.service.js';
 
 export const usersRouter = Router();
@@ -59,6 +62,34 @@ usersRouter.post('/me/password', requireAuth, passwordLimiter, async (req, res) 
   await changePassword(req.auth.userId, req.auth.sessionId, input);
 
   res.status(204).end();
+});
+
+usersRouter.post(
+  '/me/avatar',
+  requireAuth,
+  avatarUploadLimiter,
+  avatarUpload.single('file'),
+  async (req, res) => {
+    if (!req.auth) {
+      throw new AppError(401, 'UNAUTHENTICATED', 'Sign in to continue.');
+    }
+
+    if (!req.file) {
+      throw new AppError(400, 'NO_FILE', 'Choose an image to upload.');
+    }
+
+    const user = await updateUserAvatar(req.auth.userId, req.file.buffer);
+    sendSuccess(res, { user });
+  },
+);
+
+usersRouter.delete('/me/avatar', requireAuth, async (req, res) => {
+  if (!req.auth) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'Sign in to continue.');
+  }
+
+  const user = await deleteUserAvatar(req.auth.userId);
+  sendSuccess(res, { user });
 });
 
 usersRouter.get('/search', requireAuth, requireVerifiedEmail, searchLimiter, async (req, res) => {

@@ -72,6 +72,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
   const baseSubtitle = getConversationSubtitle(conversation, user.id);
   const other = conversation.type === 'DIRECT' ? getOtherMember(conversation, user.id) : null;
   const avatarName = other?.user.name ?? title;
+  const avatarUrl = other ? other.user.avatarUrl : conversation.avatarUrl;
   const onlineCount = conversation.members.filter(
     (member) => member.userId !== user.id && presence[member.userId]?.online,
   ).length;
@@ -93,7 +94,7 @@ export function ConversationView({ conversationId }: { conversationId: string })
           <ArrowLeft className="size-4" aria-hidden="true" />
         </Link>
 
-        <UserAvatar name={avatarName} />
+        <UserAvatar name={avatarName} src={avatarUrl} />
 
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-sm font-semibold">{title}</h1>

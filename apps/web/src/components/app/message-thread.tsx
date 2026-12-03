@@ -723,6 +723,7 @@ export function MessageThread({
                     <UserAvatar
                       key={member.id}
                       name={member.user.name}
+                      src={member.user.avatarUrl}
                       size="lg"
                       className="ring-4 ring-canvas"
                     />

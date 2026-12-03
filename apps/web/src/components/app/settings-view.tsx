@@ -11,7 +11,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { z } from 'zod';
 
-import { UserAvatar } from '@/components/app/user-avatar';
+import { AvatarControl } from '@/components/app/avatar-control';
 import { Logo } from '@/components/brand/logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Badge } from '@/components/ui/badge';
@@ -19,7 +19,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { changePassword, updateProfile } from '@/features/conversations/api';
+import {
+  changePassword,
+  deleteProfileAvatar,
+  updateProfile,
+  uploadProfileAvatar,
+} from '@/features/conversations/api';
 import { conversationKeys } from '@/features/conversations/queries';
 import { ApiError, logoutRequest } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -85,6 +90,34 @@ export function SettingsView() {
     },
   });
 
+  const avatarUploadMutation = useMutation({
+    mutationFn: (file: File) => uploadProfileAvatar(file),
+    onSuccess: (data) => {
+      setUser(data.user);
+      void queryClient.invalidateQueries({ queryKey: conversationKeys.all });
+      toast.success('Profile photo updated.');
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : 'Profile photo could not be updated.',
+      );
+    },
+  });
+
+  const avatarRemoveMutation = useMutation({
+    mutationFn: () => deleteProfileAvatar(),
+    onSuccess: (data) => {
+      setUser(data.user);
+      void queryClient.invalidateQueries({ queryKey: conversationKeys.all });
+      toast.success('Profile photo removed.');
+    },
+    onError: (error) => {
+      toast.error(
+        error instanceof ApiError ? error.message : 'Profile photo could not be removed.',
+      );
+    },
+  });
+
   if (!user) {
     return null;
   }
@@ -142,19 +175,26 @@ export function SettingsView() {
 
         <div className="mt-8 grid gap-5 lg:grid-cols-2">
           <section className="rounded-2xl border border-border/80 bg-card p-5 sm:p-6">
-            <div className="flex items-center gap-3">
-              <UserAvatar name={user.name} size="lg" />
-              <div className="min-w-0">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
                 <h2 className="truncate text-base font-semibold">{user.name}</h2>
                 <p className="truncate text-xs text-muted-foreground">@{user.username}</p>
               </div>
-              <Badge
-                variant="outline"
-                className="ml-auto border-presence-online/25 bg-presence-online/10"
-              >
+              <Badge variant="outline" className="border-presence-online/25 bg-presence-online/10">
                 <CheckCircle2 className="size-3 text-presence-online" aria-hidden="true" />
                 Verified
               </Badge>
+            </div>
+
+            <div className="mt-4">
+              <AvatarControl
+                name={user.name}
+                src={user.avatarUrl}
+                busy={avatarUploadMutation.isPending || avatarRemoveMutation.isPending}
+                onUpload={(file) => avatarUploadMutation.mutate(file)}
+                onRemove={() => avatarRemoveMutation.mutate()}
+                label="profile photo"
+              />
             </div>
 
             <form

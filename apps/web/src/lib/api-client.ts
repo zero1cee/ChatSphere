@@ -19,6 +19,18 @@ export const API_BASE_URL = (
   configuredApiUrl === undefined ? 'http://localhost:4000' : configuredApiUrl
 ).replace(/\/$/, '');
 
+export function resolveAssetUrl(path: string | null | undefined): string | null {
+  if (!path) {
+    return null;
+  }
+
+  if (path.startsWith('http://') || path.startsWith('https://')) {
+    return path;
+  }
+
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -158,6 +170,49 @@ export function apiRequestWithMeta<T, TMeta>(
   options: RequestOptions = {},
 ): Promise<ApiSuccess<T, TMeta>> {
   return requestEnvelope<T, TMeta>(path, options);
+}
+
+export async function apiUpload<T>(path: string, file: File): Promise<T> {
+  const send = async (): Promise<Response> => {
+    const accessToken = useAuthStore.getState().accessToken;
+    const body = new FormData();
+    body.append('file', file);
+
+    return fetch(`${API_BASE_URL}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'application/json',
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body,
+    });
+  };
+
+  let response = await send();
+
+  if (response.status === 401) {
+    const session = await refreshSession();
+
+    if (session) {
+      response = await send();
+    }
+  }
+
+  const payload = (await response.json().catch(() => null)) as ApiSuccess<T> | ApiErrorBody | null;
+
+  if (!response.ok) {
+    const errorBody = payload as ApiErrorBody | null;
+
+    throw new ApiError(
+      response.status,
+      errorBody?.error?.code ?? 'UPLOAD_FAILED',
+      errorBody?.error?.message ?? 'The file could not be uploaded.',
+      errorBody?.error?.details,
+    );
+  }
+
+  return (payload as ApiSuccess<T>).data;
 }
 
 export function loginRequest(input: LoginInput): Promise<AuthSessionData> {

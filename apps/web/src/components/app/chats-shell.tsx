@@ -148,7 +148,7 @@ export function ChatsShell({ children }: { children: React.ReactNode }) {
               href="/settings"
               className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1.5 py-1.5 transition-colors hover:bg-muted"
             >
-              <UserAvatar name={user.name} size="sm" />
+              <UserAvatar name={user.name} src={user.avatarUrl} size="sm" />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium">{user.name}</span>
                 <span className="block truncate text-xs text-muted-foreground">

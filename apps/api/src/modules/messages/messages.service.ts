@@ -5,6 +5,7 @@ import { decodeMessageCursor, encodeMessageCursor } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { isPrismaUniqueConstraintError } from '../../lib/prisma-errors.js';
+import { deleteObjectsBestEffort } from '../../lib/storage.js';
 import { messageInclude, toMessageDTO, toMessagePreviewDTO } from './messages.mapper.js';
 
 export interface MessageHistoryOptions {
@@ -216,6 +217,14 @@ export async function createMessage(input: CreateMessageInput): Promise<CreateMe
         data: { updatedAt: new Date() },
       });
 
+      await tx.conversationMember.updateMany({
+        where: {
+          conversationId: input.conversationId,
+          hiddenAt: { not: null },
+        },
+        data: { hiddenAt: null },
+      });
+
       return tx.message.findUniqueOrThrow({
         where: { id: created.id },
         include: messageInclude,
@@ -334,13 +343,25 @@ export async function deleteMessage(
     throw new AppError(409, 'MESSAGE_DELETED', 'This message is already deleted.');
   }
 
-  await prisma.message.update({
-    where: { id: messageId },
-    data: {
-      content: null,
-      deletedAt: new Date(),
-    },
+  const attachments = await prisma.messageAttachment.findMany({
+    where: { messageId },
+    select: { storageKey: true },
   });
+
+  await prisma.$transaction([
+    prisma.message.update({
+      where: { id: messageId },
+      data: {
+        content: null,
+        deletedAt: new Date(),
+      },
+    }),
+    prisma.messageAttachment.deleteMany({
+      where: { messageId },
+    }),
+  ]);
+
+  await deleteObjectsBestEffort(attachments.map((attachment) => attachment.storageKey));
 
   return reloadMessage(messageId, memberIds);
 }

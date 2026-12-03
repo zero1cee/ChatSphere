@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
+import { AvatarControl } from '@/components/app/avatar-control';
 import { UserAvatar } from '@/components/app/user-avatar';
 import { UserSearch } from '@/components/app/user-search';
 import { Badge } from '@/components/ui/badge';
@@ -29,9 +30,11 @@ import { Label } from '@/components/ui/label';
 import {
   addConversationMembers,
   deleteConversation,
+  deleteGroupAvatar,
   removeConversationMember,
   updateConversation,
   updateMemberRole,
+  uploadGroupAvatar,
 } from '@/features/conversations/api';
 import { conversationKeys } from '@/features/conversations/queries';
 import { ApiError } from '@/lib/api-client';
@@ -92,6 +95,24 @@ export function ConversationDetailsDialog({
     onSuccess: (data) => {
       updateCache(data);
       toast.success('Group name updated.');
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  const groupAvatarUploadMutation = useMutation({
+    mutationFn: (file: File) => uploadGroupAvatar(conversation.id, file),
+    onSuccess: (data) => {
+      updateCache(data);
+      toast.success('Group photo updated.');
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  const groupAvatarRemoveMutation = useMutation({
+    mutationFn: () => deleteGroupAvatar(conversation.id),
+    onSuccess: (data) => {
+      updateCache(data);
+      toast.success('Group photo removed.');
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
@@ -209,6 +230,16 @@ export function ConversationDetailsDialog({
 
         {isGroup ? (
           <div className="space-y-6 text-left">
+            <AvatarControl
+              name={conversation.title ?? 'Group'}
+              src={conversation.avatarUrl}
+              canEdit={canManage}
+              busy={groupAvatarUploadMutation.isPending || groupAvatarRemoveMutation.isPending}
+              onUpload={(file) => groupAvatarUploadMutation.mutate(file)}
+              onRemove={() => groupAvatarRemoveMutation.mutate()}
+              label="group photo"
+            />
+
             <div>
               <Label htmlFor="group-title">Group name</Label>
               <div className="mt-1.5 flex gap-2">
@@ -263,6 +294,7 @@ export function ConversationDetailsDialog({
                     <li key={member.id} className="flex flex-wrap items-center gap-3 p-3">
                       <UserAvatar
                         name={member.user.name}
+                        src={member.user.avatarUrl}
                         size="sm"
                         online={presence[member.userId]?.online}
                       />
@@ -402,6 +434,7 @@ export function ConversationDetailsDialog({
             <div className="rounded-2xl border border-border/70 bg-muted/30 p-5 text-center">
               <UserAvatar
                 name={other?.user.name ?? 'Direct message'}
+                src={other?.user.avatarUrl}
                 size="lg"
                 className="mx-auto"
               />

@@ -9,6 +9,8 @@ import { AppError } from '../../lib/errors.js';
 import { hashPassword, verifyPassword } from '../../lib/password.js';
 import { prisma } from '../../lib/prisma.js';
 import { isPrismaUniqueConstraintError } from '../../lib/prisma-errors.js';
+import { extractAvatarStorageKey } from '../../lib/storage.js';
+import { deleteAvatarObjectBestEffort, uploadAvatarObject } from '../avatars/avatars.service.js';
 import { toPublicUser, toSelfUser } from './users.mapper.js';
 
 export async function getCurrentUser(userId: string): Promise<SelfUser> {
@@ -136,4 +138,49 @@ export async function changePassword(
       data: { revokedAt: now },
     }),
   ]);
+}
+
+export async function updateUserAvatar(userId: string, buffer: Buffer): Promise<SelfUser> {
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, avatarUrl: true },
+  });
+
+  if (!existing) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'This account no longer exists.');
+  }
+
+  const uploaded = await uploadAvatarObject(buffer);
+
+  try {
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: { avatarUrl: uploaded.avatarUrl },
+    });
+
+    await deleteAvatarObjectBestEffort(extractAvatarStorageKey(existing.avatarUrl));
+    return toSelfUser(updated);
+  } catch (error) {
+    await deleteAvatarObjectBestEffort(uploaded.storageKey);
+    throw error;
+  }
+}
+
+export async function deleteUserAvatar(userId: string): Promise<SelfUser> {
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, avatarUrl: true },
+  });
+
+  if (!existing) {
+    throw new AppError(401, 'UNAUTHENTICATED', 'This account no longer exists.');
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data: { avatarUrl: null },
+  });
+
+  await deleteAvatarObjectBestEffort(extractAvatarStorageKey(existing.avatarUrl));
+  return toSelfUser(updated);
 }

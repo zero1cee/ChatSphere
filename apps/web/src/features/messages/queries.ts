@@ -3,7 +3,7 @@ import type { InfiniteData } from '@tanstack/react-query';
 import { type QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 
-import { fetchMessagePage, type MessagePage } from './api';
+import { fetchMessagePage, fetchMessagesAfter, type MessagePage } from './api';
 
 export const messageKeys = {
   all: ['messages'] as const,
@@ -101,4 +101,86 @@ export function updateMessageInCache(
       };
     },
   );
+}
+
+export function mergeMessagesIntoCache(
+  queryClient: QueryClient,
+  conversationId: string,
+  incoming: MessageDTO[],
+  newestCursor?: string | null,
+): void {
+  if (incoming.length === 0) {
+    return;
+  }
+
+  queryClient.setQueryData<InfiniteData<MessagePage>>(
+    messageKeys.list(conversationId),
+    (current) => {
+      if (!current || current.pages.length === 0) {
+        return current;
+      }
+
+      const existingIds = new Set(
+        current.pages.flatMap((page) => page.messages.map((message) => message.id)),
+      );
+      const added = incoming.filter((message) => !existingIds.has(message.id));
+
+      return {
+        ...current,
+        pages: current.pages.map((page, index) =>
+          index === 0
+            ? {
+                ...page,
+                messages:
+                  added.length > 0
+                    ? [...page.messages, ...added].sort(compareMessages)
+                    : page.messages,
+                meta: {
+                  ...page.meta,
+                  newestCursor: newestCursor ?? page.meta.newestCursor,
+                },
+              }
+            : page,
+        ),
+      };
+    },
+  );
+}
+
+const MAX_CATCHUP_PAGES = 5;
+
+export async function catchUpMessagesInCache(
+  queryClient: QueryClient,
+  conversationId: string,
+): Promise<void> {
+  const data = queryClient.getQueryData<InfiniteData<MessagePage>>(
+    messageKeys.list(conversationId),
+  );
+
+  if (!data || data.pages.length === 0) {
+    return;
+  }
+
+  let cursor = data.pages[0]?.meta.newestCursor;
+
+  if (!cursor) {
+    await queryClient.invalidateQueries({ queryKey: messageKeys.list(conversationId) });
+    return;
+  }
+
+  for (let pageIndex = 0; pageIndex < MAX_CATCHUP_PAGES; pageIndex += 1) {
+    const page = await fetchMessagesAfter(conversationId, cursor);
+
+    if (page.messages.length > 0) {
+      mergeMessagesIntoCache(queryClient, conversationId, page.messages, page.meta.newestCursor);
+    }
+
+    if (!page.meta.hasMore || !page.meta.newestCursor) {
+      return;
+    }
+
+    cursor = page.meta.newestCursor;
+  }
+
+  await queryClient.invalidateQueries({ queryKey: messageKeys.list(conversationId) });
 }

@@ -19,15 +19,18 @@ import { z } from 'zod';
 import { sendSuccess } from '../../lib/api-response.js';
 import { AppError } from '../../lib/errors.js';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
+import { avatarUpload, avatarUploadLimiter } from '../avatars/avatars.routes.js';
 import { listMessages } from '../messages/messages.service.js';
 import {
   addConversationMembers,
   createDirectConversation,
   createGroupConversation,
   deleteConversation,
+  deleteGroupAvatar,
   getConversation,
   listConversations,
   removeConversationMember,
+  updateGroupAvatar,
   updateGroupConversation,
   updateMemberRole,
 } from './conversations.service.js';
@@ -100,6 +103,30 @@ conversationsRouter.patch('/:id', async (req, res) => {
   const conversation = await updateGroupConversation(conversationId, userId(req), input);
   const data: ConversationData = { conversation };
 
+  sendSuccess(res, data);
+});
+
+conversationsRouter.post(
+  '/:id/avatar',
+  avatarUploadLimiter,
+  avatarUpload.single('file'),
+  async (req, res) => {
+    const conversationId = z.uuid().parse(req.params.id);
+
+    if (!req.file) {
+      throw new AppError(400, 'NO_FILE', 'Choose an image to upload.');
+    }
+
+    const conversation = await updateGroupAvatar(conversationId, userId(req), req.file.buffer);
+    const data: ConversationData = { conversation };
+    sendSuccess(res, data);
+  },
+);
+
+conversationsRouter.delete('/:id/avatar', async (req, res) => {
+  const conversationId = z.uuid().parse(req.params.id);
+  const conversation = await deleteGroupAvatar(conversationId, userId(req));
+  const data: ConversationData = { conversation };
   sendSuccess(res, data);
 });
 

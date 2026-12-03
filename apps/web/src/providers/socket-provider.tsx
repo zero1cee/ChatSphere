@@ -16,7 +16,11 @@ import { createContext, type ReactNode, useContext, useEffect, useRef, useState 
 import { io, type Socket } from 'socket.io-client';
 
 import { conversationKeys } from '@/features/conversations/queries';
-import { messageKeys, updateMessageInCache } from '@/features/messages/queries';
+import {
+  catchUpMessagesInCache,
+  messageKeys,
+  updateMessageInCache,
+} from '@/features/messages/queries';
 import { notificationKeys } from '@/features/notifications/queries';
 import { API_BASE_URL, refreshSession } from '@/lib/api-client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -68,6 +72,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let stopped = false;
     let recoveryAttempted = false;
+    let hasConnectedOnce = false;
     const instance: ChatSocket = io(SOCKET_URL, {
       autoConnect: false,
       withCredentials: true,
@@ -126,9 +131,26 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
       recoveryAttempted = false;
       setStatus('connected');
-      void queryClient.invalidateQueries({ queryKey: conversationKeys.all });
-      void queryClient.invalidateQueries({ queryKey: messageKeys.all });
-      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+
+      if (hasConnectedOnce) {
+        void queryClient.invalidateQueries({ queryKey: conversationKeys.all });
+        void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+      }
+      hasConnectedOnce = true;
+
+      const cachedMessageQueries = queryClient
+        .getQueryCache()
+        .findAll({ queryKey: messageKeys.all, exact: false });
+
+      for (const query of cachedMessageQueries) {
+        const conversationId = query.queryKey[1];
+
+        if (typeof conversationId === 'string') {
+          void catchUpMessagesInCache(queryClient, conversationId).catch(() => {
+            void queryClient.invalidateQueries({ queryKey: messageKeys.list(conversationId) });
+          });
+        }
+      }
     };
 
     const handleDisconnect = (reason: string) => {
@@ -203,6 +225,48 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       );
     };
 
+    const handleConversationSynced = ({ conversation }: { conversation: ConversationDTO }) => {
+      const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
+
+      if (list) {
+        const index = list.conversations.findIndex((item) => item.id === conversation.id);
+        const conversations = [...list.conversations];
+
+        if (index >= 0) {
+          conversations[index] = conversation;
+        } else {
+          conversations.push(conversation);
+        }
+
+        conversations.sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
+        queryClient.setQueryData<ConversationListData>(conversationKeys.all, { conversations });
+      }
+
+      queryClient.setQueryData<ConversationData>(conversationKeys.detail(conversation.id), {
+        conversation,
+      });
+    };
+
+    const handleConversationRemoved = ({ conversationId }: { conversationId: string }) => {
+      const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
+
+      if (list) {
+        queryClient.setQueryData<ConversationListData>(conversationKeys.all, {
+          conversations: list.conversations.filter((item) => item.id !== conversationId),
+        });
+      }
+
+      void queryClient.invalidateQueries({
+        queryKey: conversationKeys.detail(conversationId),
+        refetchType: 'active',
+      });
+      queryClient.removeQueries({
+        queryKey: conversationKeys.detail(conversationId),
+        type: 'inactive',
+      });
+      queryClient.removeQueries({ queryKey: messageKeys.list(conversationId) });
+    };
+
     const handleMessageUpdated = ({ message }: { message: MessageDTO }) => {
       updateMessageInCache(queryClient, message.conversationId, message);
     };
@@ -252,6 +316,8 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     instance.on('connect_error', handleConnectError);
     instance.on('auth:expired', handleAuthExpired);
     instance.on('conversation:updated', handleConversationUpdated);
+    instance.on('conversation:synced', handleConversationSynced);
+    instance.on('conversation:removed', handleConversationRemoved);
     instance.on('message:updated', handleMessageUpdated);
     instance.on('receipt:updated', handleReceiptUpdated);
     instance.on('presence:snapshot', handlePresenceSnapshot);

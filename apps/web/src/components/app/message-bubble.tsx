@@ -130,7 +130,14 @@ export function MessageBubble({
 
   return (
     <div className={cn('group/message flex w-full gap-2.5', own ? 'justify-end' : 'justify-start')}>
-      {!own ? <UserAvatar name={message.sender.name} size="sm" className="mt-5 shrink-0" /> : null}
+      {!own ? (
+        <UserAvatar
+          name={message.sender.name}
+          src={message.sender.avatarUrl}
+          size="sm"
+          className="mt-5 shrink-0"
+        />
+      ) : null}
 
       <div
         className={cn(

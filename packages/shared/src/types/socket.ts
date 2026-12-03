@@ -1,3 +1,4 @@
+import type { ConversationDTO } from '../dto/conversations.js';
 import type { ConversationUpdatedEvent, MessageDTO } from '../dto/messages.js';
 import type { NotificationDTO } from '../dto/notifications.js';
 import type { SendMessageInput } from '../schemas/messages.js';
@@ -55,6 +56,8 @@ export interface ServerToClientEvents {
   'message:new': (payload: { message: MessageDTO }) => void;
   'message:updated': (payload: { message: MessageDTO }) => void;
   'conversation:updated': (payload: ConversationUpdatedEvent) => void;
+  'conversation:synced': (payload: { conversation: ConversationDTO }) => void;
+  'conversation:removed': (payload: { conversationId: string }) => void;
   'receipt:updated': (payload: ReceiptUpdate) => void;
   'typing:updated': (payload: TypingUpdate) => void;
   'presence:updated': (payload: PresenceState) => void;

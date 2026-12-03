@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/lib/prisma.js';
+import { createMessage } from '../../src/modules/messages/messages.service.js';
 import { resetDatabase } from '../helpers/db.js';
 import { createUnverifiedUser, createVerifiedUser } from '../helpers/users.js';
 
@@ -110,6 +111,23 @@ describe('direct conversations', () => {
 
     const afterReopen = await request(app).get('/api/conversations').set('Authorization', ada.auth);
     expect(afterReopen.body.data.conversations).toHaveLength(1);
+
+    await request(app)
+      .delete(`/api/conversations/${conversationId}`)
+      .set('Authorization', ada.auth)
+      .expect(204);
+
+    await createMessage({
+      conversationId,
+      senderId: ben.user.id,
+      clientMessageId: randomUUID(),
+      content: 'Bringing the DM back',
+    });
+
+    const afterIncoming = await request(app)
+      .get('/api/conversations')
+      .set('Authorization', ada.auth);
+    expect(afterIncoming.body.data.conversations).toHaveLength(1);
 
     await request(app)
       .post(`/api/conversations/${conversationId}/members`)

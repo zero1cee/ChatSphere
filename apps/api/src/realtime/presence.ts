@@ -17,6 +17,15 @@ type ChatSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServer
 
 const socketsByUser = new Map<string, Set<string>>();
 const PRESENCE_TTL_SECONDS = 300;
+const REMOVE_SOCKET_LUA = `
+redis.call('ZREMRANGEBYSCORE', KEYS[1], 0, ARGV[1])
+redis.call('ZREM', KEYS[1], ARGV[2])
+local count = redis.call('ZCARD', KEYS[1])
+if count == 0 then
+  redis.call('DEL', KEYS[1])
+end
+return count
+`;
 
 function presenceKey(userId: string): string {
   return `chatsphere:presence:${userId}`;
@@ -61,10 +70,17 @@ export async function addOnlineSocket(userId: string, socketId: string): Promise
   }
 
   try {
+    const now = Date.now();
+    const expiresAt = now + PRESENCE_TTL_SECONDS * 1000;
     const key = presenceKey(userId);
-    await redis.sAdd(key, socketId);
-    await redis.expire(key, PRESENCE_TTL_SECONDS);
-    const count = await redis.sCard(key);
+    const results = await redis
+      .multi()
+      .zRemRangeByScore(key, 0, now)
+      .zAdd(key, { score: expiresAt, value: socketId })
+      .expire(key, PRESENCE_TTL_SECONDS)
+      .zCard(key)
+      .exec();
+    const count = Number(results?.[3] ?? 0);
     return count === 1;
   } catch (error) {
     logger.error({ err: error }, 'Redis presence add failed');
@@ -82,15 +98,11 @@ export async function removeOnlineSocket(userId: string, socketId: string): Prom
 
   try {
     const key = presenceKey(userId);
-    await redis.sRem(key, socketId);
-    const count = await redis.sCard(key);
-
-    if (count === 0) {
-      await redis.del(key);
-      return true;
-    }
-
-    return false;
+    const remaining = await redis.eval(REMOVE_SOCKET_LUA, {
+      keys: [key],
+      arguments: [String(Date.now()), socketId],
+    });
+    return Number(remaining) === 0;
   } catch (error) {
     logger.error({ err: error }, 'Redis presence remove failed');
     return locallyOffline;
@@ -105,9 +117,15 @@ export async function refreshPresence(userId: string, socketId: string): Promise
   }
 
   try {
+    const now = Date.now();
+    const expiresAt = now + PRESENCE_TTL_SECONDS * 1000;
     const key = presenceKey(userId);
-    await redis.sAdd(key, socketId);
-    await redis.expire(key, PRESENCE_TTL_SECONDS);
+    await redis
+      .multi()
+      .zRemRangeByScore(key, 0, now)
+      .zAdd(key, { score: expiresAt, value: socketId })
+      .expire(key, PRESENCE_TTL_SECONDS)
+      .exec();
   } catch (error) {
     logger.error({ err: error }, 'Redis presence refresh failed');
   }
@@ -121,7 +139,7 @@ export async function isUserOnline(userId: string): Promise<boolean> {
   }
 
   try {
-    return (await redis.sCard(presenceKey(userId))) > 0;
+    return (await redis.zCount(presenceKey(userId), Date.now(), '+inf')) > 0;
   } catch (error) {
     logger.error({ err: error }, 'Redis presence lookup failed');
     return isLocallyOnline(userId);

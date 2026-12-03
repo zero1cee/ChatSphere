@@ -1,3 +1,8 @@
+'use client';
+
+import { useState } from 'react';
+
+import { resolveAssetUrl } from '@/lib/api-client';
 import { getInitials } from '@/lib/conversation';
 import { cn } from '@/lib/utils';
 
@@ -9,15 +14,21 @@ const sizeClasses = {
 
 export function UserAvatar({
   name,
+  src,
   size = 'md',
   className,
   online,
 }: {
   name: string;
+  src?: string | null;
   size?: keyof typeof sizeClasses;
   className?: string;
   online?: boolean;
 }) {
+  const resolved = resolveAssetUrl(src);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const showImage = Boolean(resolved) && failedSrc !== resolved;
+
   return (
     <span
       aria-hidden="true"
@@ -27,7 +38,17 @@ export function UserAvatar({
         className,
       )}
     >
-      {getInitials(name) || '?'}
+      {showImage && resolved ? (
+        // biome-ignore lint/performance/noImgElement: dynamic avatar asset URL
+        <img
+          src={resolved}
+          alt=""
+          onError={() => setFailedSrc(resolved)}
+          className="size-full rounded-full object-cover"
+        />
+      ) : (
+        getInitials(name) || '?'
+      )}
       {typeof online === 'boolean' ? (
         <span
           className={cn(

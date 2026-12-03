@@ -22,9 +22,10 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
 
   if (error instanceof Error && error.name === 'MulterError') {
     const uploadError = error as Error & { code?: string };
+    const limitLabel = req.originalUrl.includes('avatar') ? '2 MB' : '10 MB';
     const message =
       uploadError.code === 'LIMIT_FILE_SIZE'
-        ? 'That file is too large. Choose a file up to 10 MB.'
+        ? `That file is too large. Choose a file up to ${limitLabel}.`
         : 'That file could not be uploaded.';
 
     sendError(res, 400, 'UPLOAD_INVALID', message);

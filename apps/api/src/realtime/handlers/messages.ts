@@ -25,6 +25,13 @@ type ChatSocket = Socket<ClientToServerEvents, ServerToClientEvents, InterServer
 
 const MESSAGE_WINDOW_MS = 10_000;
 const MESSAGE_LIMIT = 20;
+const MESSAGE_RATE_LIMIT_LUA = `
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return count
+`;
 
 async function withinMessageRateLimit(socket: ChatSocket): Promise<boolean> {
   const redis = getRedisClient();
@@ -33,13 +40,12 @@ async function withinMessageRateLimit(socket: ChatSocket): Promise<boolean> {
   if (redis && userId) {
     try {
       const key = `chatsphere:socket:messages:${userId}`;
-      const count = await redis.incr(key);
+      const count = await redis.eval(MESSAGE_RATE_LIMIT_LUA, {
+        keys: [key],
+        arguments: [String(MESSAGE_WINDOW_MS)],
+      });
 
-      if (count === 1) {
-        await redis.expire(key, MESSAGE_WINDOW_MS / 1000);
-      }
-
-      return count <= MESSAGE_LIMIT;
+      return Number(count) <= MESSAGE_LIMIT;
     } catch (error) {
       logger.error({ err: error }, 'Redis message rate limit failed; using local fallback');
     }

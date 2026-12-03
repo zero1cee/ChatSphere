@@ -12,6 +12,9 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { isPrismaUniqueConstraintError } from '../../lib/prisma-errors.js';
+import { deleteObjectsBestEffort, extractAvatarStorageKey } from '../../lib/storage.js';
+import { emitToUsers } from '../../realtime/events.js';
+import { deleteAvatarObjectBestEffort, uploadAvatarObject } from '../avatars/avatars.service.js';
 import { createMembershipNotifications } from '../notifications/notifications.service.js';
 import { toConversationDTO } from './conversations.mapper.js';
 
@@ -97,6 +100,25 @@ function requireRole(role: string, allowed: MemberRole[]): void {
   }
 }
 
+function emitConversationSynced(conversation: ConversationDTO): void {
+  emitToUsers(
+    conversation.members.map((member) => member.userId),
+    'conversation:synced',
+    { conversation },
+  );
+}
+
+async function syncRemainingMembers(conversationId: string): Promise<void> {
+  const remaining = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    include: conversationInclude,
+  });
+
+  if (remaining) {
+    emitConversationSynced(toConversationDTO(remaining));
+  }
+}
+
 export async function listConversations(userId: string): Promise<ConversationDTO[]> {
   const memberships = await prisma.conversationMember.findMany({
     where: { userId, hiddenAt: null },
@@ -158,7 +180,9 @@ export async function createDirectConversation(
       include: conversationInclude,
     });
 
-    return { conversation: toConversationDTO(conversation), created: true };
+    const dto = toConversationDTO(conversation);
+    emitConversationSynced(dto);
+    return { conversation: dto, created: true };
   } catch (error) {
     if (!isPrismaUniqueConstraintError(error)) {
       throw error;
@@ -227,7 +251,9 @@ export async function createGroupConversation(
     include: conversationInclude,
   });
 
-  return toConversationDTO(conversation);
+  const dto = toConversationDTO(conversation);
+  emitConversationSynced(dto);
+  return dto;
 }
 
 export async function updateGroupConversation(
@@ -245,7 +271,57 @@ export async function updateGroupConversation(
     include: conversationInclude,
   });
 
-  return toConversationDTO(conversation);
+  const dto = toConversationDTO(conversation);
+  emitConversationSynced(dto);
+  return dto;
+}
+
+export async function updateGroupAvatar(
+  conversationId: string,
+  userId: string,
+  buffer: Buffer,
+): Promise<ConversationDTO> {
+  const membership = await getMembership(conversationId, userId);
+  requireGroup(membership.conversation.type);
+  requireRole(membership.role, ['OWNER', 'ADMIN']);
+
+  const uploaded = await uploadAvatarObject(buffer);
+
+  try {
+    const conversation = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: { avatarUrl: uploaded.avatarUrl },
+      include: conversationInclude,
+    });
+
+    await deleteAvatarObjectBestEffort(extractAvatarStorageKey(membership.conversation.avatarUrl));
+    const dto = toConversationDTO(conversation);
+    emitConversationSynced(dto);
+    return dto;
+  } catch (error) {
+    await deleteAvatarObjectBestEffort(uploaded.storageKey);
+    throw error;
+  }
+}
+
+export async function deleteGroupAvatar(
+  conversationId: string,
+  userId: string,
+): Promise<ConversationDTO> {
+  const membership = await getMembership(conversationId, userId);
+  requireGroup(membership.conversation.type);
+  requireRole(membership.role, ['OWNER', 'ADMIN']);
+
+  const conversation = await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { avatarUrl: null },
+    include: conversationInclude,
+  });
+
+  await deleteAvatarObjectBestEffort(extractAvatarStorageKey(membership.conversation.avatarUrl));
+  const dto = toConversationDTO(conversation);
+  emitConversationSynced(dto);
+  return dto;
 }
 
 export async function deleteConversation(conversationId: string, userId: string): Promise<void> {
@@ -256,11 +332,29 @@ export async function deleteConversation(conversationId: string, userId: string)
       where: { id: membership.id },
       data: { hiddenAt: new Date() },
     });
+    emitToUsers([userId], 'conversation:removed', { conversationId });
     return;
   }
 
   requireRole(membership.role, ['OWNER']);
+  const memberIds = membership.conversation.members.map((member) => member.userId);
+  const attachments = await prisma.messageAttachment.findMany({
+    where: {
+      message: {
+        conversationId,
+      },
+    },
+    select: { storageKey: true },
+  });
+  const storageKeys = attachments.map((attachment) => attachment.storageKey);
+  const avatarKey = extractAvatarStorageKey(membership.conversation.avatarUrl);
+  if (avatarKey) {
+    storageKeys.push(avatarKey);
+  }
+
   await prisma.conversation.delete({ where: { id: conversationId } });
+  await deleteObjectsBestEffort(storageKeys);
+  emitToUsers(memberIds, 'conversation:removed', { conversationId });
 }
 
 export async function addConversationMembers(
@@ -334,7 +428,9 @@ export async function addConversationMembers(
     actorName: actor?.name ?? 'A member',
   });
 
-  return toConversationDTO(conversation);
+  const dto = toConversationDTO(conversation);
+  emitConversationSynced(dto);
+  return dto;
 }
 
 export async function updateMemberRole(
@@ -401,7 +497,9 @@ export async function updateMemberRole(
     role: input.role,
   });
 
-  return toConversationDTO(conversation);
+  const dto = toConversationDTO(conversation);
+  emitConversationSynced(dto);
+  return dto;
 }
 
 export async function removeConversationMember(
@@ -422,6 +520,8 @@ export async function removeConversationMember(
     }
 
     await prisma.conversationMember.delete({ where: { id: membership.id } });
+    emitToUsers([actorId], 'conversation:removed', { conversationId });
+    await syncRemainingMembers(conversationId);
     return;
   }
 
@@ -454,4 +554,7 @@ export async function removeConversationMember(
     conversationTitle: membership.conversation.title || 'Group conversation',
     actorName: actor?.name ?? 'A group admin',
   });
+
+  emitToUsers([targetUserId], 'conversation:removed', { conversationId });
+  await syncRemainingMembers(conversationId);
 }

@@ -73,7 +73,7 @@ export function UserSearch({
                 disabled={pending}
                 className="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <UserAvatar name={user.name} size="sm" />
+                <UserAvatar name={user.name} src={user.avatarUrl} size="sm" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{user.name}</span>
                   <span className="block truncate text-xs text-muted-foreground">

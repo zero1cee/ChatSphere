@@ -350,4 +350,57 @@ describe('realtime presence, typing, receipts, and notifications', () => {
       expect(rejected[0]?.error.code).toBe('RATE_LIMITED');
     }
   });
+
+  it('syncs group metadata updates and member removals in real time', async () => {
+    const ada = await createVerifiedUser({
+      name: 'Ada',
+      username: 'ada',
+      email: 'ada@example.com',
+    });
+    const ben = await createVerifiedUser({
+      name: 'Ben',
+      username: 'ben',
+      email: 'ben@example.com',
+    });
+
+    const created = await request(app)
+      .post('/api/conversations')
+      .set('Authorization', ada.auth)
+      .send({
+        type: 'GROUP',
+        title: 'Launch crew',
+        memberIds: [ben.user.id],
+      })
+      .expect(201);
+
+    const conversationId = created.body.data.conversation.id as string;
+    const benSocket = await connect(ben.token);
+
+    const synced = new Promise<{ conversation: { id: string; title: string | null } }>(
+      (resolve) => {
+        benSocket.once('conversation:synced', resolve);
+      },
+    );
+
+    await request(app)
+      .patch(`/api/conversations/${conversationId}`)
+      .set('Authorization', ada.auth)
+      .send({ title: 'Launch guild' })
+      .expect(200);
+
+    await expect(synced).resolves.toMatchObject({
+      conversation: { id: conversationId, title: 'Launch guild' },
+    });
+
+    const removed = new Promise<{ conversationId: string }>((resolve) => {
+      benSocket.once('conversation:removed', resolve);
+    });
+
+    await request(app)
+      .delete(`/api/conversations/${conversationId}/members/${ben.user.id}`)
+      .set('Authorization', ada.auth)
+      .expect(204);
+
+    await expect(removed).resolves.toEqual({ conversationId });
+  });
 });

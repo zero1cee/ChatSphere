@@ -170,7 +170,12 @@ export function NewConversationDialog({
                     key={user.id}
                     className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/60 py-1 pl-1.5 pr-1 text-xs"
                   >
-                    <UserAvatar name={user.name} size="sm" className="size-5 text-[0.55rem]" />
+                    <UserAvatar
+                      name={user.name}
+                      src={user.avatarUrl}
+                      size="sm"
+                      className="size-5 text-[0.55rem]"
+                    />
                     {user.name}
                     <button
                       type="button"

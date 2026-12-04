@@ -25,6 +25,7 @@ export interface ConversationDTO {
   updatedAt: string;
   members: ConversationMemberDTO[];
   lastMessage: MessagePreviewDTO | null;
+  unreadCount: number;
 }
 
 export interface ConversationListData {

@@ -1,7 +1,13 @@
 'use client';
 
-import type { ConversationDTO, MessageDTO, NotificationDTO } from '@chatsphere/shared';
-import { useQueryClient } from '@tanstack/react-query';
+import type {
+  ConversationData,
+  ConversationDTO,
+  ConversationListData,
+  MessageDTO,
+  NotificationDTO,
+} from '@chatsphere/shared';
+import { type InfiniteData, useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, Loader2, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -10,14 +16,18 @@ import { MessageBubble } from '@/components/app/message-bubble';
 import { type ComposerSendInput, MessageComposer } from '@/components/app/message-composer';
 import { UserAvatar } from '@/components/app/user-avatar';
 import { Button } from '@/components/ui/button';
+import { conversationKeys } from '@/features/conversations/queries';
 import {
   addReactionRequest,
   deleteMessageRequest,
   editMessageRequest,
+  fetchMessagesAround,
+  type MessagePage,
   removeReactionRequest,
 } from '@/features/messages/api';
 import {
   flattenMessages,
+  messageKeys,
   updateMessageInCache,
   useInsertMessage,
   useMessages,
@@ -75,9 +85,13 @@ function PendingBubble({ pending, onRetry }: { pending: PendingMessage; onRetry:
 export function MessageThread({
   conversation,
   currentUserId,
+  focusMessageId,
+  onFocusHandled,
 }: {
   conversation: ConversationDTO;
   currentUserId: string;
+  focusMessageId?: string | null;
+  onFocusHandled?: () => void;
 }) {
   const { socket, status } = useSocket();
   const queryClient = useQueryClient();
@@ -87,6 +101,8 @@ export function MessageThread({
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
   const [hasNew, setHasNew] = useState(false);
+  const [jumpedAway, setJumpedAway] = useState(false);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [readTick, setReadTick] = useState(0);
   const [replyTo, setReplyTo] = useState<MessageDTO | null>(null);
@@ -103,6 +119,7 @@ export function MessageThread({
   const typingActiveRef = useRef(false);
   const typingStopTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const markNotificationsMutate = markNotificationsRead.mutate;
 
   const messages = useMemo(
@@ -364,6 +381,20 @@ export function MessageThread({
 
     lastReadIdRef.current = latestMessage.id;
     void readTick;
+    queryClient.setQueryData<ConversationData>(
+      conversationKeys.detail(conversation.id),
+      (current) =>
+        current ? { conversation: { ...current.conversation, unreadCount: 0 } } : current,
+    );
+    queryClient.setQueryData<ConversationListData>(conversationKeys.all, (current) =>
+      current
+        ? {
+            conversations: current.conversations.map((item) =>
+              item.id === conversation.id ? { ...item, unreadCount: 0 } : item,
+            ),
+          }
+        : current,
+    );
     void socket
       .timeout(5_000)
       .emitWithAck('message:read', {
@@ -371,7 +402,7 @@ export function MessageThread({
         messageId: latestMessage.id,
       })
       .catch(() => {});
-  }, [connected, conversation.id, isAtBottom, latestMessage, readTick, socket]);
+  }, [connected, conversation.id, isAtBottom, latestMessage, queryClient, readTick, socket]);
 
   const handleScroll = () => {
     const container = scrollContainerRef.current;
@@ -393,7 +424,11 @@ export function MessageThread({
   const scrollToBottom = () => {
     const container = scrollContainerRef.current;
 
-    if (container) {
+    if (jumpedAway) {
+      setJumpedAway(false);
+      initializedRef.current = false;
+      void queryClient.resetQueries({ queryKey: messageKeys.list(conversation.id) });
+    } else if (container) {
       container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
     }
 
@@ -401,6 +436,73 @@ export function MessageThread({
     setIsAtBottom(true);
     setHasNew(false);
   };
+
+  const highlightMessage = useCallback((messageId: string) => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+
+    setHighlightedId(messageId);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedId(null);
+    }, 2_200);
+  }, []);
+
+  const jumpToMessage = useCallback(
+    async (messageId: string) => {
+      const container = scrollContainerRef.current;
+      const existing = container?.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+
+      if (existing) {
+        existing.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        highlightMessage(messageId);
+        return;
+      }
+
+      try {
+        const page = await fetchMessagesAround(conversation.id, messageId);
+        initializedRef.current = true;
+        atBottomRef.current = false;
+        setIsAtBottom(false);
+        setJumpedAway(true);
+        queryClient.setQueryData<InfiniteData<MessagePage>>(messageKeys.list(conversation.id), {
+          pages: [page],
+          pageParams: [undefined],
+        });
+
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            const target = scrollContainerRef.current?.querySelector<HTMLElement>(
+              `[data-message-id="${messageId}"]`,
+            );
+            target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            highlightMessage(messageId);
+          });
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'That message could not be loaded.');
+      }
+    },
+    [conversation.id, highlightMessage, queryClient],
+  );
+
+  useEffect(() => {
+    if (!focusMessageId || messagesQuery.isLoading) {
+      return;
+    }
+
+    void jumpToMessage(focusMessageId).finally(() => {
+      onFocusHandled?.();
+    });
+  }, [focusMessageId, jumpToMessage, messagesQuery.isLoading, onFocusHandled]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
 
   const stopTyping = useCallback(() => {
     if (typingStopTimerRef.current) {
@@ -778,9 +880,11 @@ export function MessageThread({
                     receiptLabel={own ? getReceiptLabel(message) : undefined}
                     canModerate={canModerate}
                     editing={editingId === message.id}
+                    highlighted={highlightedId === message.id}
                     editDraft={editDraft}
                     onEditDraftChange={setEditDraft}
                     onReply={() => handleReply(message)}
+                    onJumpToReply={(targetId) => void jumpToMessage(targetId)}
                     onReact={(emoji) => void handleReact(message, emoji)}
                     onEdit={() => {
                       setEditingId(message.id);
@@ -808,7 +912,7 @@ export function MessageThread({
           </div>
         </div>
 
-        {hasNew ? (
+        {hasNew || jumpedAway ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
             <Button
               type="button"
@@ -817,7 +921,7 @@ export function MessageThread({
               onClick={scrollToBottom}
             >
               <ArrowDown className="size-4" aria-hidden="true" />
-              New messages
+              {hasNew ? 'New messages' : 'Back to latest'}
             </Button>
           </div>
         ) : null}

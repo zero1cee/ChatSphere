@@ -1,24 +1,49 @@
 'use client';
 
-import { ArrowLeft, Info, Loader2, MessagesSquare } from 'lucide-react';
+import { ArrowLeft, Info, Loader2, MessagesSquare, Search, X } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { ConversationDetailsDialog } from '@/components/app/conversation-details-dialog';
 import { MessageThread } from '@/components/app/message-thread';
 import { UserAvatar } from '@/components/app/user-avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { useConversation } from '@/features/conversations/queries';
+import { useMessageSearch } from '@/features/messages/queries';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { ApiError } from '@/lib/api-client';
 import { getConversationSubtitle, getConversationTitle, getOtherMember } from '@/lib/conversation';
+import { formatConversationTime } from '@/lib/format-time';
 import { useSocket } from '@/providers/socket-provider';
 import { useAuthStore } from '@/stores/auth-store';
 
-export function ConversationView({ conversationId }: { conversationId: string }) {
+export function ConversationView({
+  conversationId,
+  initialFocusId = null,
+}: {
+  conversationId: string;
+  initialFocusId?: string | null;
+}) {
   const user = useAuthStore((state) => state.user);
   const conversationQuery = useConversation(conversationId);
   const { presence } = useSocket();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [focusMessageId, setFocusMessageId] = useState<string | null>(initialFocusId);
+  const debouncedQuery = useDebouncedValue(searchQuery, 250);
+  const searchResults = useMessageSearch(debouncedQuery, conversationId);
+
+  useEffect(() => {
+    if (initialFocusId) {
+      setFocusMessageId(initialFocusId);
+    }
+  }, [initialFocusId]);
+
+  const clearFocus = useCallback(() => {
+    setFocusMessageId(null);
+  }, []);
 
   if (!user) {
     return null;
@@ -103,6 +128,23 @@ export function ConversationView({ conversationId }: { conversationId: string })
 
         <Button
           type="button"
+          variant={searchOpen ? 'secondary' : 'ghost'}
+          size="icon"
+          className="size-9 rounded-full"
+          aria-label="Search messages in conversation"
+          aria-expanded={searchOpen}
+          onClick={() => {
+            setSearchOpen((current) => !current);
+            if (searchOpen) {
+              setSearchQuery('');
+            }
+          }}
+        >
+          <Search className="size-4" aria-hidden="true" />
+        </Button>
+
+        <Button
+          type="button"
           variant="ghost"
           size="sm"
           className="rounded-full"
@@ -113,7 +155,90 @@ export function ConversationView({ conversationId }: { conversationId: string })
         </Button>
       </header>
 
-      <MessageThread key={conversation.id} conversation={conversation} currentUserId={user.id} />
+      {searchOpen ? (
+        <div className="border-b border-border/70 bg-background/95 px-3 py-2.5 sm:px-5">
+          <div className="mx-auto max-w-3xl space-y-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder="Search messages in this conversation"
+                aria-label="Search messages in this conversation"
+                autoFocus
+                className="h-9 pl-8 pr-8 text-sm"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear message search"
+                  className="absolute right-2 top-1/2 grid size-6 -translate-y-1/2 place-items-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+
+            {debouncedQuery.trim().length >= 2 ? (
+              <div className="max-h-56 overflow-y-auto rounded-xl border border-border/70 bg-card p-1">
+                {searchResults.isFetching ? (
+                  <p className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                    Searching…
+                  </p>
+                ) : searchResults.isError ? (
+                  <p className="px-3 py-2 text-xs text-destructive">
+                    Messages could not be searched.
+                  </p>
+                ) : (searchResults.data?.results.length ?? 0) === 0 ? (
+                  <p className="px-3 py-2 text-xs text-muted-foreground">
+                    No messages matched “{debouncedQuery.trim()}”.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-border/50">
+                    {searchResults.data?.results.map((hit) => (
+                      <li key={hit.message.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFocusMessageId(hit.message.id);
+                            setSearchOpen(false);
+                          }}
+                          className="flex w-full items-start justify-between gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-muted"
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs font-medium">
+                              {hit.message.sender.name}
+                            </span>
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {hit.message.content}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-[0.65rem] text-muted-foreground">
+                            {formatConversationTime(hit.message.createdAt)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      <MessageThread
+        key={conversation.id}
+        conversation={conversation}
+        currentUserId={user.id}
+        focusMessageId={focusMessageId}
+        onFocusHandled={clearFocus}
+      />
 
       <ConversationDetailsDialog
         conversation={conversation}

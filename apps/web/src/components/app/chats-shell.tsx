@@ -15,12 +15,15 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useConversations } from '@/features/conversations/queries';
+import { useMessageSearch } from '@/features/messages/queries';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { logoutRequest } from '@/lib/api-client';
 import {
   getConversationPreview,
   getConversationSubtitle,
   getConversationTitle,
 } from '@/lib/conversation';
+import { formatConversationTime } from '@/lib/format-time';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -30,6 +33,8 @@ export function ChatsShell({ children }: { children: React.ReactNode }) {
   const user = useAuthStore((state) => state.user);
   const conversationsQuery = useConversations();
   const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const messageSearchQuery = useMessageSearch(debouncedSearch);
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
@@ -140,6 +145,48 @@ export function ChatsShell({ children }: { children: React.ReactNode }) {
             search={search}
             onClearSearch={() => setSearch('')}
           />
+
+          {debouncedSearch.trim().length >= 2 ? (
+            <div className="mt-3 border-t border-border/70 px-1 pt-3">
+              <p className="px-2 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                Messages
+              </p>
+              {messageSearchQuery.isFetching ? (
+                <p className="flex items-center gap-2 px-2 py-2 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  Searching messages…
+                </p>
+              ) : (messageSearchQuery.data?.results.length ?? 0) === 0 ? (
+                <p className="px-2 py-2 text-xs text-muted-foreground">No matching messages.</p>
+              ) : (
+                <ul className="mt-1 space-y-1">
+                  {messageSearchQuery.data?.results.map((hit) => (
+                    <li key={hit.message.id}>
+                      <Link
+                        href={`/chats/${hit.message.conversationId}?focus=${hit.message.id}`}
+                        className="block rounded-xl px-2.5 py-2 transition-colors hover:bg-muted/70"
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-medium">
+                            {hit.conversationTitle || hit.message.sender.name}
+                          </span>
+                          <span className="shrink-0 text-[0.65rem] text-muted-foreground">
+                            {formatConversationTime(hit.message.createdAt)}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground/80">
+                            {hit.message.sender.name}:
+                          </span>{' '}
+                          {hit.message.content}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="border-t border-border/70 p-3">

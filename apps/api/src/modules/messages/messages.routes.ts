@@ -1,10 +1,11 @@
 import type { MessageDTO } from '@chatsphere/shared';
-import { editMessageSchema, reactionSchema } from '@chatsphere/shared';
+import { editMessageSchema, messageSearchQuerySchema, reactionSchema } from '@chatsphere/shared';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import { sendSuccess } from '../../lib/api-response.js';
 import { AppError } from '../../lib/errors.js';
+import { createRateLimiter } from '../../lib/rate-limit.js';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
 import { emitToUsers } from '../../realtime/events.js';
 import {
@@ -14,9 +15,16 @@ import {
   getConversationPreview,
   type MessageActionResult,
   removeReaction,
+  searchMessages,
 } from './messages.service.js';
 
 export const messagesRouter = Router();
+
+const messageSearchLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  prefix: 'messages:search',
+});
 
 messagesRouter.use(requireAuth, requireVerifiedEmail);
 
@@ -40,6 +48,13 @@ async function broadcastMessage(result: MessageActionResult, includePreview: boo
     });
   }
 }
+
+messagesRouter.get('/search', messageSearchLimiter, async (req, res) => {
+  const query = messageSearchQuerySchema.parse(req.query);
+  const data = await searchMessages(userId(req), query);
+
+  sendSuccess(res, data);
+});
 
 messagesRouter.patch('/:id', async (req, res) => {
   const messageId = z.uuid().parse(req.params.id);

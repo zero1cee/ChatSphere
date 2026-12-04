@@ -45,4 +45,13 @@ export const notificationReadSchema = z
   })
   .strict();
 
+export const messageSearchQuerySchema = z
+  .object({
+    q: z.string().trim().min(2, 'Search for at least 2 characters.').max(100),
+    cursor: z.string().optional(),
+    limit: z.coerce.number().int().min(1).max(30).optional(),
+  })
+  .strict();
+
 export type SendMessageInput = z.infer<typeof sendMessageSchema>;
+export type MessageSearchQuery = z.infer<typeof messageSearchQuerySchema>;

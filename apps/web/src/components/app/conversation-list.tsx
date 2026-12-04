@@ -51,7 +51,15 @@ function ConversationItem({
             </span>
           ) : null}
         </span>
-        <span className="mt-0.5 block truncate text-xs text-muted-foreground">{preview}</span>
+        <span className="mt-0.5 flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-xs text-muted-foreground">{preview}</span>
+          {conversation.unreadCount > 0 ? (
+            <span className="shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[0.65rem] font-semibold leading-none text-primary-foreground">
+              {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+              <span className="sr-only"> unread</span>
+            </span>
+          ) : null}
+        </span>
       </span>
     </Link>
   );

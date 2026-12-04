@@ -1,4 +1,10 @@
-import type { MessageDTO, MessageListMeta, MessagePreviewDTO } from '@chatsphere/shared';
+import type {
+  MessageDTO,
+  MessageListMeta,
+  MessagePreviewDTO,
+  MessageSearchData,
+  MessageSearchHitDTO,
+} from '@chatsphere/shared';
 import type { Prisma } from '../../generated/prisma/client.js';
 
 import { decodeMessageCursor, encodeMessageCursor } from '../../lib/cursor.js';
@@ -11,6 +17,7 @@ import { messageInclude, toMessageDTO, toMessagePreviewDTO } from './messages.ma
 export interface MessageHistoryOptions {
   before?: string;
   after?: string;
+  around?: string;
   limit?: number;
 }
 
@@ -84,11 +91,74 @@ export async function listMessages(
 ): Promise<MessageHistoryResult> {
   await assertConversationMember(conversationId, userId);
 
-  if (options.before && options.after) {
-    throw new AppError(400, 'INVALID_CURSOR', 'Use either before or after, not both.');
+  const cursorCount = [options.before, options.after, options.around].filter(Boolean).length;
+
+  if (cursorCount > 1) {
+    throw new AppError(400, 'INVALID_CURSOR', 'Use only one of before, after, or around.');
   }
 
   const limit = options.limit ?? 30;
+
+  if (options.around) {
+    const target = await prisma.message.findFirst({
+      where: { id: options.around, conversationId },
+      select: { id: true, createdAt: true },
+    });
+
+    if (!target) {
+      throw new AppError(404, 'MESSAGE_NOT_FOUND', 'Message not found.');
+    }
+
+    const olderLimit = Math.floor(limit / 2);
+    const newerLimit = Math.max(1, limit - olderLimit);
+    const [olderRows, newerRows] = await Promise.all([
+      prisma.message.findMany({
+        where: {
+          conversationId,
+          OR: [
+            { createdAt: { lt: target.createdAt } },
+            { createdAt: target.createdAt, id: { lt: target.id } },
+          ],
+        },
+        include: messageInclude,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: olderLimit + 1,
+      }),
+      prisma.message.findMany({
+        where: {
+          conversationId,
+          OR: [
+            { createdAt: { gt: target.createdAt } },
+            { createdAt: target.createdAt, id: { gte: target.id } },
+          ],
+        },
+        include: messageInclude,
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: newerLimit,
+      }),
+    ]);
+
+    const hasMore = olderRows.length > olderLimit;
+    const olderPage = (hasMore ? olderRows.slice(0, olderLimit) : olderRows).reverse();
+    const combined = [...olderPage, ...newerRows];
+    const messages = await Promise.all(combined.map(toMessageDTO));
+    const oldest = messages[0];
+    const newest = messages[messages.length - 1];
+
+    return {
+      messages,
+      meta: {
+        hasMore,
+        oldestCursor: oldest
+          ? encodeMessageCursor({ createdAt: new Date(oldest.createdAt), id: oldest.id })
+          : null,
+        newestCursor: newest
+          ? encodeMessageCursor({ createdAt: new Date(newest.createdAt), id: newest.id })
+          : null,
+      },
+    };
+  }
+
   const before = options.before ? decodeMessageCursor(options.before) : null;
   const after = options.after ? decodeMessageCursor(options.after) : null;
   const where: Prisma.MessageWhereInput = { conversationId };
@@ -422,4 +492,91 @@ export async function getConversationPreview(conversationId: string): Promise<{
     lastMessage: message ? toMessagePreviewDTO(await toMessageDTO(message)) : null,
     updatedAt: conversation.updatedAt.toISOString(),
   };
+}
+
+export async function searchMessages(
+  userId: string,
+  options: {
+    q: string;
+    conversationId?: string;
+    cursor?: string;
+    limit?: number;
+  },
+): Promise<MessageSearchData> {
+  if (options.conversationId) {
+    await assertConversationMember(options.conversationId, userId);
+  }
+
+  const limit = options.limit ?? 20;
+  const before = options.cursor ? decodeMessageCursor(options.cursor) : null;
+  const where: Prisma.MessageWhereInput = {
+    deletedAt: null,
+    content: { contains: options.q, mode: 'insensitive' },
+    ...(options.conversationId
+      ? { conversationId: options.conversationId }
+      : {
+          conversation: {
+            members: {
+              some: { userId, hiddenAt: null },
+            },
+          },
+        }),
+    ...(before
+      ? {
+          OR: [
+            { createdAt: { lt: before.createdAt } },
+            { createdAt: before.createdAt, id: { lt: before.id } },
+          ],
+        }
+      : {}),
+  };
+
+  const rows = await prisma.message.findMany({
+    where,
+    include: {
+      ...messageInclude,
+      conversation: {
+        select: {
+          type: true,
+          title: true,
+          members: {
+            select: {
+              userId: true,
+              user: {
+                select: { name: true },
+              },
+            },
+          },
+        },
+      },
+    },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    take: limit + 1,
+  });
+
+  const hasMore = rows.length > limit;
+  const page = hasMore ? rows.slice(0, limit) : rows;
+  const results: MessageSearchHitDTO[] = await Promise.all(
+    page.map(async (row) => {
+      const other =
+        row.conversation.type === 'DIRECT'
+          ? row.conversation.members.find((member) => member.userId !== userId)
+          : null;
+
+      return {
+        message: await toMessageDTO(row),
+        conversationType: row.conversation.type,
+        conversationTitle:
+          row.conversation.type === 'GROUP'
+            ? row.conversation.title
+            : (other?.user.name ?? 'Direct message'),
+      };
+    }),
+  );
+
+  const last = page[page.length - 1];
+  const nextCursor =
+    hasMore && last ? encodeMessageCursor({ createdAt: last.createdAt, id: last.id }) : null;
+
+  return { results, nextCursor };
 }

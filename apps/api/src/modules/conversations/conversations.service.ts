@@ -8,7 +8,7 @@ import type {
 } from '@chatsphere/shared';
 import { MAX_GROUP_MEMBERS } from '@chatsphere/shared';
 
-import type { Prisma } from '../../generated/prisma/client.js';
+import { Prisma } from '../../generated/prisma/client.js';
 import { AppError } from '../../lib/errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { isPrismaUniqueConstraintError } from '../../lib/prisma-errors.js';
@@ -119,6 +119,37 @@ async function syncRemainingMembers(conversationId: string): Promise<void> {
   }
 }
 
+async function getUnreadCounts(
+  userId: string,
+  conversationIds: string[],
+): Promise<Map<string, number>> {
+  const counts = new Map<string, number>();
+
+  if (conversationIds.length === 0) {
+    return counts;
+  }
+
+  const idList = Prisma.join(conversationIds.map((id) => Prisma.sql`${id}::uuid`));
+  const rows = await prisma.$queryRaw<Array<{ conversationId: string; unreadCount: number }>>`
+    SELECT m."conversationId", COUNT(*)::int AS "unreadCount"
+    FROM "Message" m
+    INNER JOIN "ConversationMember" cm
+      ON cm."conversationId" = m."conversationId"
+     AND cm."userId" = ${userId}::uuid
+    WHERE m."conversationId" IN (${idList})
+      AND m."senderId" <> ${userId}::uuid
+      AND m."deletedAt" IS NULL
+      AND (cm."lastReadAt" IS NULL OR m."createdAt" > cm."lastReadAt")
+    GROUP BY m."conversationId"
+  `;
+
+  for (const row of rows) {
+    counts.set(row.conversationId, row.unreadCount);
+  }
+
+  return counts;
+}
+
 export async function listConversations(userId: string): Promise<ConversationDTO[]> {
   const memberships = await prisma.conversationMember.findMany({
     where: { userId, hiddenAt: null },
@@ -134,15 +165,26 @@ export async function listConversations(userId: string): Promise<ConversationDTO
     },
   });
 
-  return memberships.map((membership) => toConversationDTO(membership.conversation));
+  const unreadCounts = await getUnreadCounts(
+    userId,
+    memberships.map((membership) => membership.conversation.id),
+  );
+
+  return memberships.map((membership) =>
+    toConversationDTO(membership.conversation, unreadCounts.get(membership.conversation.id) ?? 0),
+  );
 }
 
 export async function getConversation(
   conversationId: string,
   userId: string,
 ): Promise<ConversationDTO> {
-  const membership = await getMembership(conversationId, userId);
-  return toConversationDTO(membership.conversation);
+  const [membership, unreadCounts] = await Promise.all([
+    getMembership(conversationId, userId),
+    getUnreadCounts(userId, [conversationId]),
+  ]);
+
+  return toConversationDTO(membership.conversation, unreadCounts.get(conversationId) ?? 0);
 }
 
 export async function createDirectConversation(

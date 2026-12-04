@@ -72,3 +72,14 @@ export interface ConversationUpdatedEvent {
   updatedAt: string;
   lastMessage: MessagePreviewDTO | null;
 }
+
+export interface MessageSearchHitDTO {
+  message: MessageDTO;
+  conversationTitle: string | null;
+  conversationType: 'DIRECT' | 'GROUP';
+}
+
+export interface MessageSearchData {
+  results: MessageSearchHitDTO[];
+  nextCursor: string | null;
+}

@@ -9,10 +9,12 @@ export const metadata: Metadata = {
 
 export default async function ConversationPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ conversationId: string }>;
+  searchParams: Promise<{ focus?: string }>;
 }) {
-  const { conversationId } = await params;
+  const [{ conversationId }, { focus }] = await Promise.all([params, searchParams]);
 
-  return <ConversationView conversationId={conversationId} />;
+  return <ConversationView conversationId={conversationId} initialFocusId={focus ?? null} />;
 }

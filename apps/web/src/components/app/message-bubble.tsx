@@ -86,9 +86,11 @@ export function MessageBubble({
   receiptLabel,
   canModerate = false,
   editing = false,
+  highlighted = false,
   editDraft = '',
   onEditDraftChange,
   onReply,
+  onJumpToReply,
   onReact,
   onEdit,
   onDelete,
@@ -103,9 +105,11 @@ export function MessageBubble({
   receiptLabel?: string;
   canModerate?: boolean;
   editing?: boolean;
+  highlighted?: boolean;
   editDraft?: string;
   onEditDraftChange?: (value: string) => void;
   onReply: () => void;
+  onJumpToReply?: (messageId: string) => void;
   onReact: (emoji: string) => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -154,16 +158,24 @@ export function MessageBubble({
 
         <div
           className={cn(
-            'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm',
+            'rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm transition-shadow',
             own
               ? 'rounded-br-md bg-primary text-primary-foreground'
               : 'rounded-bl-md border border-border/70 bg-card text-card-foreground',
+            highlighted && 'ring-2 ring-primary/70 ring-offset-2 ring-offset-canvas',
           )}
         >
           {message.replyTo ? (
-            <div
+            <button
+              type="button"
+              onClick={() => {
+                if (message.replyTo) {
+                  onJumpToReply?.(message.replyTo.id);
+                }
+              }}
+              disabled={!onJumpToReply}
               className={cn(
-                'mb-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs',
+                'mb-2 block w-full rounded-lg border-l-2 px-2.5 py-1.5 text-left text-xs transition-opacity hover:opacity-95',
                 own
                   ? 'border-primary-foreground/50 bg-primary-foreground/10'
                   : 'border-primary/40 bg-muted/60',
@@ -175,7 +187,7 @@ export function MessageBubble({
                   ? 'Message deleted'
                   : message.replyTo.content || 'Attachment'}
               </p>
-            </div>
+            </button>
           ) : null}
 
           <MessageAttachments

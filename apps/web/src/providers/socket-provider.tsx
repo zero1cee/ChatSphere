@@ -190,6 +190,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     const handleConversationUpdated = (payload: ConversationUpdatedEvent) => {
       const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
+      const currentUserId = useAuthStore.getState().user?.id;
+      const isViewingThread =
+        typeof window !== 'undefined' &&
+        window.location.pathname === `/chats/${payload.conversationId}` &&
+        document.visibilityState === 'visible';
 
       if (list) {
         const index = list.conversations.findIndex(
@@ -197,11 +202,18 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         );
 
         if (index >= 0) {
+          const existing = list.conversations[index];
+          const isNewIncoming =
+            Boolean(payload.lastMessage) &&
+            payload.lastMessage?.id !== existing.lastMessage?.id &&
+            payload.lastMessage?.sender.id !== currentUserId &&
+            !isViewingThread;
           const conversations = [...list.conversations];
           conversations[index] = {
-            ...conversations[index],
+            ...existing,
             lastMessage: payload.lastMessage,
             updatedAt: payload.updatedAt,
+            unreadCount: isNewIncoming ? existing.unreadCount + 1 : existing.unreadCount,
           };
           conversations.sort((first, second) => second.updatedAt.localeCompare(first.updatedAt));
           queryClient.setQueryData<ConversationListData>(conversationKeys.all, { conversations });
@@ -227,13 +239,15 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
     const handleConversationSynced = ({ conversation }: { conversation: ConversationDTO }) => {
       const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
+      let preservedUnread = conversation.unreadCount;
 
       if (list) {
         const index = list.conversations.findIndex((item) => item.id === conversation.id);
         const conversations = [...list.conversations];
 
         if (index >= 0) {
-          conversations[index] = conversation;
+          preservedUnread = list.conversations[index].unreadCount;
+          conversations[index] = { ...conversation, unreadCount: preservedUnread };
         } else {
           conversations.push(conversation);
         }
@@ -243,7 +257,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       }
 
       queryClient.setQueryData<ConversationData>(conversationKeys.detail(conversation.id), {
-        conversation,
+        conversation: { ...conversation, unreadCount: preservedUnread },
       });
     };
 
@@ -272,10 +286,20 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     };
 
     const handleReceiptUpdated = (receipt: ReceiptUpdate) => {
+      const isSelfRead =
+        receipt.userId === useAuthStore.getState().user?.id && Boolean(receipt.lastReadAt);
+
       queryClient.setQueryData<ConversationData>(
         conversationKeys.detail(receipt.conversationId),
         (current) =>
-          current ? { conversation: applyReceipt(current.conversation, receipt) } : current,
+          current
+            ? {
+                conversation: {
+                  ...applyReceipt(current.conversation, receipt),
+                  ...(isSelfRead ? { unreadCount: 0 } : {}),
+                },
+              }
+            : current,
       );
 
       const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
@@ -284,7 +308,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
         queryClient.setQueryData<ConversationListData>(conversationKeys.all, {
           conversations: list.conversations.map((conversation) =>
             conversation.id === receipt.conversationId
-              ? applyReceipt(conversation, receipt)
+              ? {
+                  ...applyReceipt(conversation, receipt),
+                  ...(isSelfRead ? { unreadCount: 0 } : {}),
+                }
               : conversation,
           ),
         });

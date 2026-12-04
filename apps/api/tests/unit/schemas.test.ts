@@ -1,4 +1,4 @@
-import { registerSchema } from '@chatsphere/shared';
+import { messageSearchQuerySchema, registerSchema } from '@chatsphere/shared';
 import { describe, expect, it } from 'vitest';
 
 describe('auth schemas', () => {
@@ -45,5 +45,17 @@ describe('auth schemas', () => {
         isAdmin: true,
       }),
     ).toThrow();
+  });
+});
+
+describe('message search schema', () => {
+  it('trims valid search queries and enforces minimum length', () => {
+    expect(messageSearchQuerySchema.parse({ q: '  hello world  ', limit: '15' })).toEqual({
+      q: 'hello world',
+      limit: 15,
+    });
+
+    expect(() => messageSearchQuerySchema.parse({ q: 'a' })).toThrow();
+    expect(() => messageSearchQuerySchema.parse({ q: 'hello', limit: '50' })).toThrow();
   });
 });

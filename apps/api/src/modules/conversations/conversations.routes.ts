@@ -10,6 +10,7 @@ import type {
 import {
   addConversationMembersSchema,
   createConversationSchema,
+  messageSearchQuerySchema,
   updateConversationSchema,
   updateMemberRoleSchema,
 } from '@chatsphere/shared';
@@ -18,9 +19,10 @@ import { z } from 'zod';
 
 import { sendSuccess } from '../../lib/api-response.js';
 import { AppError } from '../../lib/errors.js';
+import { createRateLimiter } from '../../lib/rate-limit.js';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
 import { avatarUpload, avatarUploadLimiter } from '../avatars/avatars.routes.js';
-import { listMessages } from '../messages/messages.service.js';
+import { listMessages, searchMessages } from '../messages/messages.service.js';
 import {
   addConversationMembers,
   createDirectConversation,
@@ -39,10 +41,17 @@ export const conversationsRouter = Router();
 
 conversationsRouter.use(requireAuth, requireVerifiedEmail);
 
+const messageSearchLimiter = createRateLimiter({
+  windowMs: 60 * 1000,
+  limit: 60,
+  prefix: 'conversations:messages:search',
+});
+
 const historyQuerySchema = z
   .object({
     before: z.string().optional(),
     after: z.string().optional(),
+    around: z.uuid().optional(),
     limit: z.coerce.number().int().min(1).max(50).optional(),
   })
   .strict();
@@ -87,6 +96,14 @@ conversationsRouter.get('/:id/messages', async (req, res) => {
   const data: MessageListData = { messages: result.messages };
 
   sendSuccess(res, data, 200, result.meta);
+});
+
+conversationsRouter.get('/:id/messages/search', messageSearchLimiter, async (req, res) => {
+  const conversationId = z.uuid().parse(req.params.id);
+  const query = messageSearchQuerySchema.parse(req.query);
+  const data = await searchMessages(userId(req), { ...query, conversationId });
+
+  sendSuccess(res, data);
 });
 
 conversationsRouter.get('/:id', async (req, res) => {

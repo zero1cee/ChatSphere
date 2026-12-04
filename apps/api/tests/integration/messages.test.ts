@@ -5,6 +5,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { prisma } from '../../src/lib/prisma.js';
+import { markMessageRead } from '../../src/modules/messages/receipts.service.js';
 import { resetDatabase } from '../helpers/db.js';
 import { createVerifiedUser } from '../helpers/users.js';
 
@@ -200,5 +201,115 @@ describe('message history', () => {
       oldestCursor: null,
       newestCursor: null,
     });
+  });
+
+  it('searches messages, loads context around a message, and tracks unread counts', async () => {
+    const ada = await createVerifiedUser({
+      name: 'Ada',
+      username: 'ada',
+      email: 'ada@example.com',
+    });
+    const ben = await createVerifiedUser({
+      name: 'Ben',
+      username: 'ben',
+      email: 'ben@example.com',
+    });
+    const cara = await createVerifiedUser({
+      name: 'Cara',
+      username: 'cara',
+      email: 'cara@example.com',
+    });
+
+    const dmAdaBen = await createDirectConversation(ada.user.id, ben.user.id);
+    const dmBenCara = await createDirectConversation(ben.user.id, cara.user.id);
+
+    const first = await prisma.message.create({
+      data: {
+        conversationId: dmAdaBen.id,
+        senderId: ada.user.id,
+        clientMessageId: randomUUID(),
+        content: 'Alpha milestone kickoff',
+        createdAt: new Date(Date.now() - 4_000),
+      },
+    });
+    const second = await prisma.message.create({
+      data: {
+        conversationId: dmAdaBen.id,
+        senderId: ada.user.id,
+        clientMessageId: randomUUID(),
+        content: 'Beta release checklist',
+        createdAt: new Date(Date.now() - 3_000),
+      },
+    });
+    await prisma.message.create({
+      data: {
+        conversationId: dmAdaBen.id,
+        senderId: ada.user.id,
+        clientMessageId: randomUUID(),
+        content: null,
+        deletedAt: new Date(Date.now() - 2_000),
+        createdAt: new Date(Date.now() - 2_000),
+      },
+    });
+    await prisma.message.create({
+      data: {
+        conversationId: dmBenCara.id,
+        senderId: cara.user.id,
+        clientMessageId: randomUUID(),
+        content: 'Secret milestone note',
+        createdAt: new Date(Date.now() - 1_000),
+      },
+    });
+
+    const globalSearch = await request(app)
+      .get('/api/messages/search?q=milestone')
+      .set('Authorization', ada.auth)
+      .expect(200);
+    expect(globalSearch.body.data.results).toHaveLength(1);
+    expect(globalSearch.body.data.results[0].message.id).toBe(first.id);
+    expect(globalSearch.body.data.results[0].conversationTitle).toBe('Ben');
+
+    const threadSearch = await request(app)
+      .get(`/api/conversations/${dmAdaBen.id}/messages/search?q=beta`)
+      .set('Authorization', ben.auth)
+      .expect(200);
+    expect(threadSearch.body.data.results).toHaveLength(1);
+    expect(threadSearch.body.data.results[0].message.id).toBe(second.id);
+
+    await request(app)
+      .get(`/api/conversations/${dmAdaBen.id}/messages/search?q=beta`)
+      .set('Authorization', cara.auth)
+      .expect(404);
+
+    const around = await request(app)
+      .get(`/api/conversations/${dmAdaBen.id}/messages?around=${first.id}&limit=10`)
+      .set('Authorization', ben.auth)
+      .expect(200);
+    expect(around.body.data.messages.map((m: { id: string }) => m.id)).toContain(first.id);
+    expect(around.body.data.messages.map((m: { id: string }) => m.id)).toContain(second.id);
+
+    const beforeRead = await request(app)
+      .get('/api/conversations')
+      .set('Authorization', ben.auth)
+      .expect(200);
+    const dmBefore = beforeRead.body.data.conversations.find(
+      (c: { id: string }) => c.id === dmAdaBen.id,
+    );
+    expect(dmBefore.unreadCount).toBe(2);
+
+    await markMessageRead({
+      conversationId: dmAdaBen.id,
+      userId: ben.user.id,
+      messageId: second.id,
+    });
+
+    const afterRead = await request(app)
+      .get('/api/conversations')
+      .set('Authorization', ben.auth)
+      .expect(200);
+    const dmAfter = afterRead.body.data.conversations.find(
+      (c: { id: string }) => c.id === dmAdaBen.id,
+    );
+    expect(dmAfter.unreadCount).toBe(0);
   });
 });

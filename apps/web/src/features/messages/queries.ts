@@ -1,9 +1,19 @@
 import type { MessageDTO } from '@chatsphere/shared';
 import type { InfiniteData } from '@tanstack/react-query';
-import { type QueryClient, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  type QueryClient,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useCallback } from 'react';
 
-import { fetchMessagePage, fetchMessagesAfter, type MessagePage } from './api';
+import {
+  fetchMessagePage,
+  fetchMessagesAfter,
+  type MessagePage,
+  searchMessagesRequest,
+} from './api';
 
 export const messageKeys = {
   all: ['messages'] as const,
@@ -183,4 +193,15 @@ export async function catchUpMessagesInCache(
   }
 
   await queryClient.invalidateQueries({ queryKey: messageKeys.list(conversationId) });
+}
+
+export function useMessageSearch(query: string, conversationId?: string) {
+  const normalized = query.trim();
+
+  return useQuery({
+    queryKey: ['messages', 'search', conversationId ?? 'all', normalized],
+    queryFn: () => searchMessagesRequest(normalized, conversationId),
+    enabled: normalized.length >= 2,
+    staleTime: 15_000,
+  });
 }

@@ -1,12 +1,13 @@
 'use client';
 
 import type { ConversationDTO } from '@chatsphere/shared';
-import { MessageSquare } from 'lucide-react';
+import { BellOff, MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 
 import { UserAvatar } from '@/components/app/user-avatar';
 import { getConversationPreview, getConversationTitle, getOtherMember } from '@/lib/conversation';
 import { formatConversationTime } from '@/lib/format-time';
+import { isConversationMuted } from '@/lib/notifications';
 import { cn } from '@/lib/utils';
 import { useSocket } from '@/providers/socket-provider';
 
@@ -25,6 +26,7 @@ function ConversationItem({
   const avatarName = other?.user.name ?? title;
   const avatarUrl = other ? other.user.avatarUrl : conversation.avatarUrl;
   const lastMessage = conversation.lastMessage;
+  const muted = isConversationMuted(conversation.mutedUntil);
   const { presence } = useSocket();
   const otherOnline = other ? presence[other.userId]?.online : undefined;
 
@@ -53,12 +55,25 @@ function ConversationItem({
         </span>
         <span className="mt-0.5 flex items-center justify-between gap-2">
           <span className="min-w-0 truncate text-xs text-muted-foreground">{preview}</span>
-          {conversation.unreadCount > 0 ? (
-            <span className="shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[0.65rem] font-semibold leading-none text-primary-foreground">
-              {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
-              <span className="sr-only"> unread</span>
-            </span>
-          ) : null}
+          <span className="flex shrink-0 items-center gap-1.5">
+            {muted ? (
+              <BellOff
+                className="size-3 text-muted-foreground/70"
+                aria-label="Muted conversation"
+              />
+            ) : null}
+            {conversation.unreadCount > 0 ? (
+              <span
+                className={cn(
+                  'rounded-full px-1.5 py-0.5 text-[0.65rem] font-semibold leading-none',
+                  muted ? 'bg-muted text-muted-foreground' : 'bg-primary text-primary-foreground',
+                )}
+              >
+                {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+                <span className="sr-only"> unread</span>
+              </span>
+            ) : null}
+          </span>
         </span>
       </span>
     </Link>

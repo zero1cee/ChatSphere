@@ -12,6 +12,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { attachmentsRouter } from './modules/attachments/attachments.routes.js';
 import { authRouter } from './modules/auth/auth.routes.js';
 import { avatarsRouter } from './modules/avatars/avatars.routes.js';
+import { callsRouter } from './modules/calls/calls.routes.js';
 import { conversationsRouter } from './modules/conversations/conversations.routes.js';
 import { messagesRouter } from './modules/messages/messages.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
@@ -58,6 +59,7 @@ export function createApp(): express.Express {
   app.use('/api/users', usersRouter);
   app.use('/api/avatars', avatarsRouter);
   app.use('/api/attachments', attachmentsRouter);
+  app.use('/api/calls', callsRouter);
   app.use('/api/conversations', conversationsRouter);
   app.use('/api/messages', messagesRouter);
   app.use('/api/notifications', notificationsRouter);

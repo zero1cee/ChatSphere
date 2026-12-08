@@ -93,6 +93,7 @@ const roleOrder: Record<string, number> = {
 export function toConversationDTO(
   conversation: ConversationRecord,
   unreadCount = 0,
+  mutedUntil: Date | null = null,
 ): ConversationDTO {
   const members = [...conversation.members].sort((first, second) => {
     const roleDifference = (roleOrder[first.role] ?? 3) - (roleOrder[second.role] ?? 3);
@@ -120,5 +121,6 @@ export function toConversationDTO(
     members: members.map(toConversationMemberDTO),
     lastMessage: conversation.messages[0] ? toMessagePreview(conversation.messages[0]) : null,
     unreadCount,
+    mutedUntil: mutedUntil?.toISOString() ?? null,
   };
 }

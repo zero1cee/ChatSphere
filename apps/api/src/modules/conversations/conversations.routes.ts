@@ -4,6 +4,7 @@ import type {
   ConversationListData,
   CreateConversationInput,
   MessageListData,
+  MuteConversationInput,
   UpdateConversationInput,
   UpdateMemberRoleInput,
 } from '@chatsphere/shared';
@@ -11,6 +12,7 @@ import {
   addConversationMembersSchema,
   createConversationSchema,
   messageSearchQuerySchema,
+  muteConversationSchema,
   updateConversationSchema,
   updateMemberRoleSchema,
 } from '@chatsphere/shared';
@@ -31,6 +33,7 @@ import {
   deleteGroupAvatar,
   getConversation,
   listConversations,
+  muteConversation,
   removeConversationMember,
   updateGroupAvatar,
   updateGroupConversation,
@@ -143,6 +146,14 @@ conversationsRouter.post(
 conversationsRouter.delete('/:id/avatar', async (req, res) => {
   const conversationId = z.uuid().parse(req.params.id);
   const conversation = await deleteGroupAvatar(conversationId, userId(req));
+  const data: ConversationData = { conversation };
+  sendSuccess(res, data);
+});
+
+conversationsRouter.patch('/:id/mute', async (req, res) => {
+  const conversationId = z.uuid().parse(req.params.id);
+  const input = muteConversationSchema.parse(req.body) as MuteConversationInput;
+  const conversation = await muteConversation(conversationId, userId(req), input);
   const data: ConversationData = { conversation };
   sendSuccess(res, data);
 });

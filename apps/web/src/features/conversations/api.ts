@@ -4,6 +4,7 @@ import type {
   ConversationData,
   ConversationListData,
   CreateConversationInput,
+  MuteConversationInput,
   PublicUser,
   UpdateConversationInput,
   UpdateMemberRoleInput,
@@ -111,5 +112,15 @@ export function uploadGroupAvatar(conversationId: string, file: File): Promise<C
 export function deleteGroupAvatar(conversationId: string): Promise<ConversationData> {
   return apiRequest<ConversationData>(`/api/conversations/${conversationId}/avatar`, {
     method: 'DELETE',
+  });
+}
+
+export function muteConversation(
+  conversationId: string,
+  input: MuteConversationInput,
+): Promise<ConversationData> {
+  return apiRequest<ConversationData>(`/api/conversations/${conversationId}/mute`, {
+    method: 'PATCH',
+    body: input,
   });
 }

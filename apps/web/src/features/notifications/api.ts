@@ -20,3 +20,9 @@ export function markNotificationReadRequest(notificationId: string): Promise<{ r
     method: 'POST',
   });
 }
+
+export function clearReadNotificationsRequest(): Promise<{ deleted: number }> {
+  return apiRequest<{ deleted: number }>('/api/notifications', {
+    method: 'DELETE',
+  });
+}

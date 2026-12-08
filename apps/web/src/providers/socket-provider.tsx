@@ -7,11 +7,13 @@ import type {
   ConversationListData,
   ConversationUpdatedEvent,
   MessageDTO,
+  NotificationDTO,
   PresenceState,
   ReceiptUpdate,
   ServerToClientEvents,
 } from '@chatsphere/shared';
 import { useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 
@@ -23,6 +25,7 @@ import {
 } from '@/features/messages/queries';
 import { notificationKeys } from '@/features/notifications/queries';
 import { API_BASE_URL, refreshSession } from '@/lib/api-client';
+import { showDesktopNotification } from '@/lib/notifications';
 import { useAuthStore } from '@/stores/auth-store';
 
 export type ChatSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -63,11 +66,14 @@ function applyReceipt(conversation: ConversationDTO, receipt: ReceiptUpdate): Co
 }
 
 export function SocketProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [socket, setSocket] = useState<ChatSocket | null>(null);
   const [status, setStatus] = useState<SocketStatus>('connecting');
   const [presence, setPresence] = useState<Record<string, PresenceState>>({});
   const recoveryInFlight = useRef<Promise<void> | null>(null);
+  const routerRef = useRef(router);
+  routerRef.current = router;
 
   useEffect(() => {
     let stopped = false;
@@ -240,6 +246,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     const handleConversationSynced = ({ conversation }: { conversation: ConversationDTO }) => {
       const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
       let preservedUnread = conversation.unreadCount;
+      let preservedMutedUntil = conversation.mutedUntil;
 
       if (list) {
         const index = list.conversations.findIndex((item) => item.id === conversation.id);
@@ -247,7 +254,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
 
         if (index >= 0) {
           preservedUnread = list.conversations[index].unreadCount;
-          conversations[index] = { ...conversation, unreadCount: preservedUnread };
+          preservedMutedUntil = list.conversations[index].mutedUntil;
+          conversations[index] = {
+            ...conversation,
+            unreadCount: preservedUnread,
+            mutedUntil: preservedMutedUntil,
+          };
         } else {
           conversations.push(conversation);
         }
@@ -257,8 +269,36 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       }
 
       queryClient.setQueryData<ConversationData>(conversationKeys.detail(conversation.id), {
-        conversation: { ...conversation, unreadCount: preservedUnread },
+        conversation: {
+          ...conversation,
+          unreadCount: preservedUnread,
+          mutedUntil: preservedMutedUntil,
+        },
       });
+    };
+
+    const handleConversationMuted = ({
+      conversationId,
+      mutedUntil,
+    }: {
+      conversationId: string;
+      mutedUntil: string | null;
+    }) => {
+      const list = queryClient.getQueryData<ConversationListData>(conversationKeys.all);
+
+      if (list) {
+        queryClient.setQueryData<ConversationListData>(conversationKeys.all, {
+          conversations: list.conversations.map((item) =>
+            item.id === conversationId ? { ...item, mutedUntil } : item,
+          ),
+        });
+      }
+
+      queryClient.setQueryData<ConversationData>(
+        conversationKeys.detail(conversationId),
+        (current) =>
+          current ? { conversation: { ...current.conversation, mutedUntil } } : current,
+      );
     };
 
     const handleConversationRemoved = ({ conversationId }: { conversationId: string }) => {
@@ -334,8 +374,11 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setPresence((current) => ({ ...current, [state.userId]: state }));
     };
 
-    const handleNotification = () => {
+    const handleNotification = ({ notification }: { notification: NotificationDTO }) => {
       void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+      showDesktopNotification(notification, (conversationId) => {
+        routerRef.current.push(`/chats/${conversationId}`);
+      });
     };
 
     instance.on('connect', handleConnect);
@@ -345,6 +388,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     instance.on('conversation:updated', handleConversationUpdated);
     instance.on('conversation:synced', handleConversationSynced);
     instance.on('conversation:removed', handleConversationRemoved);
+    instance.on('conversation:muted', handleConversationMuted);
     instance.on('message:updated', handleMessageUpdated);
     instance.on('receipt:updated', handleReceiptUpdated);
     instance.on('presence:snapshot', handlePresenceSnapshot);

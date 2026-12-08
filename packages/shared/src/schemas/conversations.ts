@@ -45,7 +45,14 @@ export const updateMemberRoleSchema = z
   })
   .strict();
 
+export const muteConversationSchema = z
+  .object({
+    mutedUntil: z.iso.datetime().nullable(),
+  })
+  .strict();
+
 export type CreateConversationInput = z.infer<typeof createConversationSchema>;
 export type UpdateConversationInput = z.infer<typeof updateConversationSchema>;
 export type AddConversationMembersInput = z.infer<typeof addConversationMembersSchema>;
 export type UpdateMemberRoleInput = z.infer<typeof updateMemberRoleSchema>;
+export type MuteConversationInput = z.infer<typeof muteConversationSchema>;

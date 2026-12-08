@@ -8,7 +8,7 @@ import type {
 } from '@chatsphere/shared';
 import { MAX_GROUP_MEMBERS } from '@chatsphere/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Crown, Loader2, LogOut, Shield, UserMinus, UserPlus } from 'lucide-react';
+import { Bell, BellOff, Crown, Loader2, LogOut, Shield, UserMinus, UserPlus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -31,6 +31,7 @@ import {
   addConversationMembers,
   deleteConversation,
   deleteGroupAvatar,
+  muteConversation,
   removeConversationMember,
   updateConversation,
   updateMemberRole,
@@ -39,6 +40,7 @@ import {
 import { conversationKeys } from '@/features/conversations/queries';
 import { ApiError } from '@/lib/api-client';
 import { canManageGroup, getMemberRole, getOtherMember } from '@/lib/conversation';
+import { formatMutedLabel, isConversationMuted } from '@/lib/notifications';
 import { useSocket } from '@/providers/socket-provider';
 
 const roleLabel: Record<MemberRole, string> = {
@@ -116,6 +118,24 @@ export function ConversationDetailsDialog({
     },
     onError: (error) => toast.error(errorMessage(error)),
   });
+
+  const muteMutation = useMutation({
+    mutationFn: (mutedUntil: string | null) => muteConversation(conversation.id, { mutedUntil }),
+    onSuccess: (data) => {
+      updateCache(data);
+      toast.success(
+        isConversationMuted(data.conversation.mutedUntil)
+          ? 'Conversation muted.'
+          : 'Conversation unmuted.',
+      );
+    },
+    onError: (error) => toast.error(errorMessage(error)),
+  });
+
+  const isMuted = isConversationMuted(conversation.mutedUntil);
+  const mutedLabel = formatMutedLabel(conversation.mutedUntil);
+  const muteForHours = (hours: number) =>
+    muteMutation.mutate(new Date(Date.now() + hours * 60 * 60 * 1000).toISOString());
 
   const addMutation = useMutation({
     mutationFn: (user: PublicUser) =>
@@ -475,6 +495,72 @@ export function ConversationDetailsDialog({
             </div>
           </div>
         )}
+
+        <div className="mt-2 rounded-2xl border border-border/70 bg-muted/20 p-4 text-left">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {isMuted ? (
+                <BellOff className="size-4 text-muted-foreground" aria-hidden="true" />
+              ) : (
+                <Bell className="size-4 text-muted-foreground" aria-hidden="true" />
+              )}
+              <div>
+                <p className="text-sm font-medium">Notifications</p>
+                <p className="text-xs text-muted-foreground">
+                  {mutedLabel ?? 'New messages trigger notifications.'}
+                </p>
+              </div>
+            </div>
+
+            {isMuted ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="rounded-lg"
+                disabled={muteMutation.isPending}
+                onClick={() => muteMutation.mutate(null)}
+              >
+                Unmute
+              </Button>
+            ) : null}
+          </div>
+
+          {!isMuted ? (
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="rounded-lg"
+                disabled={muteMutation.isPending}
+                onClick={() => muteForHours(1)}
+              >
+                Mute 1 hour
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="rounded-lg"
+                disabled={muteMutation.isPending}
+                onClick={() => muteForHours(8)}
+              >
+                Mute 8 hours
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                className="rounded-lg"
+                disabled={muteMutation.isPending}
+                onClick={() => muteMutation.mutate('9999-12-31T23:59:59.000Z')}
+              >
+                Mute until unmuted
+              </Button>
+            </div>
+          ) : null}
+        </div>
       </DialogContent>
     </Dialog>
   );

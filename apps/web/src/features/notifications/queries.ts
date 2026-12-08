@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import {
+  clearReadNotificationsRequest,
   fetchNotifications,
   markNotificationReadRequest,
   markNotificationsReadRequest,
@@ -34,6 +35,17 @@ export function useMarkNotificationRead() {
 
   return useMutation({
     mutationFn: (notificationId: string) => markNotificationReadRequest(notificationId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  });
+}
+
+export function useClearReadNotifications() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => clearReadNotificationsRequest(),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     },

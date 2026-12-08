@@ -403,4 +403,194 @@ describe('realtime presence, typing, receipts, and notifications', () => {
 
     await expect(removed).resolves.toEqual({ conversationId });
   });
+
+  it('suppresses notifications for muted conversations and clears read notifications', async () => {
+    const ada = await createVerifiedUser({
+      name: 'Ada',
+      username: 'ada',
+      email: 'ada@example.com',
+    });
+    const ben = await createVerifiedUser({
+      name: 'Ben',
+      username: 'ben',
+      email: 'ben@example.com',
+    });
+    const conversation = await createDirectConversation(ada.user.id, ben.user.id);
+    const adaSocket = await connect(ada.token);
+    const benSocket = await connect(ben.token);
+    await join(adaSocket, conversation.id);
+    await join(benSocket, conversation.id);
+
+    const mutedUntil = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const mutedEvent = new Promise<{ conversationId: string; mutedUntil: string | null }>(
+      (resolve) => {
+        benSocket.once('conversation:muted', resolve);
+      },
+    );
+
+    const muteRes = await request(app)
+      .patch(`/api/conversations/${conversation.id}/mute`)
+      .set('Authorization', ben.auth)
+      .send({ mutedUntil })
+      .expect(200);
+    expect(muteRes.body.data.conversation.mutedUntil).toBe(mutedUntil);
+    await expect(mutedEvent).resolves.toEqual({ conversationId: conversation.id, mutedUntil });
+
+    let receivedNotification = false;
+    benSocket.on('notification:new', () => {
+      receivedNotification = true;
+    });
+
+    await adaSocket.timeout(5_000).emitWithAck('message:send', {
+      conversationId: conversation.id,
+      clientMessageId: randomUUID(),
+      content: 'Quiet message',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(receivedNotification).toBe(false);
+
+    const listMuted = await request(app).get('/api/notifications').set('Authorization', ben.auth);
+    expect(listMuted.body.data.notifications).toHaveLength(0);
+
+    await request(app)
+      .patch(`/api/conversations/${conversation.id}/mute`)
+      .set('Authorization', ben.auth)
+      .send({ mutedUntil: null })
+      .expect(200);
+
+    const unmutedNotice = new Promise<{ notification: { id: string } }>((resolve) => {
+      benSocket.once('notification:new', resolve);
+    });
+    await adaSocket.timeout(5_000).emitWithAck('message:send', {
+      conversationId: conversation.id,
+      clientMessageId: randomUUID(),
+      content: 'Loud message',
+    });
+    await expect(unmutedNotice).resolves.toBeTruthy();
+
+    await request(app)
+      .post('/api/notifications/read')
+      .set('Authorization', ben.auth)
+      .send({})
+      .expect(200);
+
+    const cleared = await request(app)
+      .delete('/api/notifications')
+      .set('Authorization', ben.auth)
+      .expect(200);
+    expect(cleared.body.data.deleted).toBe(1);
+
+    const afterClear = await request(app).get('/api/notifications').set('Authorization', ben.auth);
+    expect(afterClear.body.data.notifications).toHaveLength(0);
+  });
+
+  it('serves ICE config and relays WebRTC call invite, answer, signals, and hangup', async () => {
+    const ada = await createVerifiedUser({
+      name: 'Ada',
+      username: 'ada',
+      email: 'ada@example.com',
+    });
+    const ben = await createVerifiedUser({
+      name: 'Ben',
+      username: 'ben',
+      email: 'ben@example.com',
+    });
+    const cara = await createVerifiedUser({
+      name: 'Cara',
+      username: 'cara',
+      email: 'cara@example.com',
+    });
+    const conversation = await createDirectConversation(ada.user.id, ben.user.id);
+
+    const iceRes = await request(app)
+      .get('/api/calls/ice-servers')
+      .set('Authorization', ada.auth)
+      .expect(200);
+    expect(iceRes.body.data.iceServers.length).toBeGreaterThanOrEqual(1);
+
+    const adaSocket = await connect(ada.token);
+    const callId = randomUUID();
+
+    const offlineInvite = await adaSocket.timeout(5_000).emitWithAck('call:invite', {
+      callId,
+      conversationId: conversation.id,
+      mode: 'video',
+    });
+    expect(offlineInvite.ok).toBe(false);
+    if (!offlineInvite.ok) {
+      expect(offlineInvite.error.code).toBe('USER_OFFLINE');
+    }
+
+    const caraSocket = await connect(cara.token);
+    const outsiderInvite = await caraSocket.timeout(5_000).emitWithAck('call:invite', {
+      callId,
+      conversationId: conversation.id,
+      mode: 'audio',
+    });
+    expect(outsiderInvite.ok).toBe(false);
+    if (!outsiderInvite.ok) {
+      expect(outsiderInvite.error.code).toBe('CONVERSATION_NOT_FOUND');
+    }
+
+    const benSocket = await connect(ben.token);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const incoming = new Promise<{ callId: string; mode: string; caller: { userId: string } }>(
+      (resolve) => {
+        benSocket.once('call:incoming', resolve);
+      },
+    );
+    const inviteAck = await adaSocket.timeout(5_000).emitWithAck('call:invite', {
+      callId,
+      conversationId: conversation.id,
+      mode: 'video',
+    });
+    expect(inviteAck).toEqual({
+      ok: true,
+      data: { callId, peerUserId: ben.user.id },
+    });
+    await expect(incoming).resolves.toMatchObject({
+      callId,
+      mode: 'video',
+      caller: { userId: ada.user.id },
+    });
+
+    const answered = new Promise<{ callId: string; accepted: boolean }>((resolve) => {
+      adaSocket.once('call:answered', resolve);
+    });
+    await expect(
+      benSocket.timeout(5_000).emitWithAck('call:respond', {
+        callId,
+        conversationId: conversation.id,
+        toUserId: ada.user.id,
+        accepted: true,
+      }),
+    ).resolves.toEqual({ ok: true, data: null });
+    await expect(answered).resolves.toMatchObject({ callId, accepted: true });
+
+    const relayedOffer = new Promise<{ fromUserId: string; signal: { type: string } }>(
+      (resolve) => {
+        benSocket.once('call:signal', resolve);
+      },
+    );
+    adaSocket.emit('call:signal', {
+      callId,
+      conversationId: conversation.id,
+      toUserId: ben.user.id,
+      signal: { type: 'offer', sdp: 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\n' },
+    });
+    await expect(relayedOffer).resolves.toMatchObject({
+      fromUserId: ada.user.id,
+      signal: { type: 'offer' },
+    });
+
+    const endedOnDisconnect = new Promise<{ callId: string; reason: string }>((resolve) => {
+      adaSocket.once('call:ended', resolve);
+    });
+    benSocket.disconnect();
+    await expect(endedOnDisconnect).resolves.toMatchObject({
+      callId,
+      reason: 'disconnected',
+    });
+  });
 });

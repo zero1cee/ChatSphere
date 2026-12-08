@@ -1,9 +1,9 @@
 'use client';
 
 import type { NotificationDTO } from '@chatsphere/shared';
-import { Bell, CheckCheck, Loader2 } from 'lucide-react';
+import { Bell, BellRing, CheckCheck, Loader2, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/button';
@@ -15,11 +15,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import {
+  useClearReadNotifications,
   useMarkNotificationRead,
   useMarkNotificationsRead,
   useNotifications,
 } from '@/features/notifications/queries';
 import { formatConversationTime } from '@/lib/format-time';
+import {
+  isDesktopNotificationsEnabled,
+  setDesktopNotificationsEnabled,
+  supportsDesktopNotifications,
+} from '@/lib/notifications';
 import { cn } from '@/lib/utils';
 
 function notificationText(notification: NotificationDTO): string {
@@ -48,10 +54,30 @@ export function NotificationsMenu() {
   const notificationsQuery = useNotifications();
   const markAllRead = useMarkNotificationsRead();
   const markOneRead = useMarkNotificationRead();
+  const clearRead = useClearReadNotifications();
   const [open, setOpen] = useState(false);
+  const [desktopSupported, setDesktopSupported] = useState(false);
+  const [desktopEnabled, setDesktopEnabled] = useState(false);
+
+  useEffect(() => {
+    setDesktopSupported(supportsDesktopNotifications());
+    setDesktopEnabled(isDesktopNotificationsEnabled());
+  }, []);
 
   const unreadCount = notificationsQuery.data?.unreadCount ?? 0;
   const notifications = notificationsQuery.data?.notifications ?? [];
+  const hasReadNotifications = notifications.some((item) => Boolean(item.readAt));
+
+  const handleToggleDesktop = async () => {
+    const next = await setDesktopNotificationsEnabled(!desktopEnabled);
+    setDesktopEnabled(next);
+
+    if (!desktopEnabled && !next) {
+      toast.error('Desktop notifications were blocked by your browser.');
+    } else {
+      toast.success(next ? 'Desktop alerts enabled.' : 'Desktop alerts disabled.');
+    }
+  };
 
   const handleOpenNotification = (notification: NotificationDTO) => {
     if (!notification.readAt) {
@@ -92,24 +118,51 @@ export function NotificationsMenu() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-muted-foreground">
               {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
             </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              disabled={unreadCount === 0 || markAllRead.isPending}
-              onClick={() =>
-                markAllRead.mutate(undefined, {
-                  onError: () => toast.error('Notifications could not be marked read.'),
-                })
-              }
-            >
-              <CheckCheck className="size-3.5" aria-hidden="true" />
-              Mark all read
-            </Button>
+            <div className="flex flex-wrap items-center gap-1">
+              {desktopSupported ? (
+                <Button
+                  type="button"
+                  variant={desktopEnabled ? 'secondary' : 'ghost'}
+                  size="xs"
+                  onClick={() => void handleToggleDesktop()}
+                >
+                  <BellRing className="size-3.5" aria-hidden="true" />
+                  {desktopEnabled ? 'Desktop alerts on' : 'Desktop alerts'}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={!hasReadNotifications || clearRead.isPending}
+                onClick={() =>
+                  clearRead.mutate(undefined, {
+                    onError: () => toast.error('Read notifications could not be cleared.'),
+                  })
+                }
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                Clear read
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                disabled={unreadCount === 0 || markAllRead.isPending}
+                onClick={() =>
+                  markAllRead.mutate(undefined, {
+                    onError: () => toast.error('Notifications could not be marked read.'),
+                  })
+                }
+              >
+                <CheckCheck className="size-3.5" aria-hidden="true" />
+                Mark all read
+              </Button>
+            </div>
           </div>
 
           {notificationsQuery.isLoading ? (

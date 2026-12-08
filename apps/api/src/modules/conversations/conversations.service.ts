@@ -3,6 +3,7 @@ import type {
   ConversationDTO,
   CreateConversationInput,
   MemberRole,
+  MuteConversationInput,
   UpdateConversationInput,
   UpdateMemberRoleInput,
 } from '@chatsphere/shared';
@@ -171,7 +172,11 @@ export async function listConversations(userId: string): Promise<ConversationDTO
   );
 
   return memberships.map((membership) =>
-    toConversationDTO(membership.conversation, unreadCounts.get(membership.conversation.id) ?? 0),
+    toConversationDTO(
+      membership.conversation,
+      unreadCounts.get(membership.conversation.id) ?? 0,
+      membership.mutedUntil,
+    ),
   );
 }
 
@@ -184,7 +189,11 @@ export async function getConversation(
     getUnreadCounts(userId, [conversationId]),
   ]);
 
-  return toConversationDTO(membership.conversation, unreadCounts.get(conversationId) ?? 0);
+  return toConversationDTO(
+    membership.conversation,
+    unreadCounts.get(conversationId) ?? 0,
+    membership.mutedUntil,
+  );
 }
 
 export async function createDirectConversation(
@@ -364,6 +373,32 @@ export async function deleteGroupAvatar(
   const dto = toConversationDTO(conversation);
   emitConversationSynced(dto);
   return dto;
+}
+
+export async function muteConversation(
+  conversationId: string,
+  userId: string,
+  input: MuteConversationInput,
+): Promise<ConversationDTO> {
+  const membership = await getMembership(conversationId, userId);
+  const mutedUntil = input.mutedUntil ? new Date(input.mutedUntil) : null;
+
+  await prisma.conversationMember.update({
+    where: { id: membership.id },
+    data: { mutedUntil },
+  });
+
+  const unreadCounts = await getUnreadCounts(userId, [conversationId]);
+  emitToUsers([userId], 'conversation:muted', {
+    conversationId,
+    mutedUntil: mutedUntil?.toISOString() ?? null,
+  });
+
+  return toConversationDTO(
+    membership.conversation,
+    unreadCounts.get(conversationId) ?? 0,
+    mutedUntil,
+  );
 }
 
 export async function deleteConversation(conversationId: string, userId: string): Promise<void> {

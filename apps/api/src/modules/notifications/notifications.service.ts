@@ -12,18 +12,39 @@ export async function createMessageNotifications(input: {
   senderName: string;
   message: MessageDTO;
 }): Promise<void> {
-  const recipients = input.memberIds.filter((memberId) => memberId !== input.senderId);
+  const candidates = input.memberIds.filter((memberId) => memberId !== input.senderId);
 
-  if (recipients.length === 0) {
+  if (candidates.length === 0) {
     return;
   }
 
-  const conversation = await prisma.conversation.findUnique({
-    where: { id: input.message.conversationId },
-    select: { title: true, type: true },
-  });
+  const now = new Date();
+  const [conversation, memberships] = await Promise.all([
+    prisma.conversation.findUnique({
+      where: { id: input.message.conversationId },
+      select: { title: true, type: true },
+    }),
+    prisma.conversationMember.findMany({
+      where: {
+        conversationId: input.message.conversationId,
+        userId: { in: candidates },
+      },
+      select: { userId: true, mutedUntil: true },
+    }),
+  ]);
 
   if (!conversation) {
+    return;
+  }
+
+  const mutedIds = new Set(
+    memberships
+      .filter((membership) => membership.mutedUntil && membership.mutedUntil > now)
+      .map((membership) => membership.userId),
+  );
+  const recipients = candidates.filter((memberId) => !mutedIds.has(memberId));
+
+  if (recipients.length === 0) {
     return;
   }
 
@@ -101,6 +122,17 @@ export async function markNotificationRead(userId: string, notificationId: strin
       throw new AppError(404, 'NOTIFICATION_NOT_FOUND', 'Notification not found.');
     }
   }
+}
+
+export async function clearReadNotifications(userId: string): Promise<number> {
+  const result = await prisma.notification.deleteMany({
+    where: {
+      userId,
+      readAt: { not: null },
+    },
+  });
+
+  return result.count;
 }
 
 export async function createMembershipNotifications(input: {

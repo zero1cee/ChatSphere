@@ -39,11 +39,13 @@ export interface ReadinessData {
 }
 
 export * from './dto/auth.js';
+export * from './dto/calls.js';
 export * from './dto/conversations.js';
 export * from './dto/messages.js';
 export * from './dto/notifications.js';
 export * from './dto/users.js';
 export * from './schemas/auth.js';
+export * from './schemas/calls.js';
 export * from './schemas/conversations.js';
 export * from './schemas/messages.js';
 export * from './schemas/users.js';

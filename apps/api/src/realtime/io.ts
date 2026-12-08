@@ -12,6 +12,7 @@ import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { registerReceiptHandlers } from '../modules/messages/receipts.handlers.js';
 import { registerUserEmitter } from './events.js';
+import { cleanupActiveCallOnDisconnect, registerCallHandlers } from './handlers/calls.js';
 import { registerConversationHandlers } from './handlers/conversations.js';
 import { registerMessageHandlers } from './handlers/messages.js';
 import { registerTypingHandlers } from './handlers/typing.js';
@@ -74,6 +75,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     registerMessageHandlers(io, socket);
     registerTypingHandlers(socket);
     registerReceiptHandlers(io, socket);
+    registerCallHandlers(io, socket);
 
     void (async () => {
       const wasOffline = await addOnlineSocket(auth.userId, socket.id);
@@ -106,6 +108,7 @@ export function createSocketServer(httpServer: HttpServer): ChatServer {
     socket.on('disconnect', (reason) => {
       clearTimeout(expiryTimer);
       clearInterval(presenceRefreshTimer);
+      cleanupActiveCallOnDisconnect(io, socket);
 
       void (async () => {
         const wentOffline = await removeOnlineSocket(auth.userId, socket.id);

@@ -66,6 +66,10 @@ const envSchema = z.object({
     .transform((value) => value === 'true'),
   S3_URL_TTL_SECONDS: z.coerce.number().int().min(60).max(86_400).default(3600),
   UPLOAD_MAX_FILE_SIZE_MB: z.coerce.number().int().min(1).max(25).default(10),
+
+  TURN_URL: optionalString,
+  TURN_USERNAME: optionalString,
+  TURN_CREDENTIAL: optionalString,
 });
 
 const result = envSchema.safeParse(process.env);

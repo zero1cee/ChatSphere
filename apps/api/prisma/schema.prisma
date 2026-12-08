@@ -80,6 +80,7 @@ model ConversationMember {
   lastDeliveredMessageId String?    @db.Uuid
   lastDeliveredAt        DateTime?
   hiddenAt               DateTime?
+  mutedUntil             DateTime?
 
   conversation         Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -1,6 +1,16 @@
 'use client';
 
-import { ArrowLeft, Info, Loader2, MessagesSquare, Search, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  BellOff,
+  Info,
+  Loader2,
+  MessagesSquare,
+  Phone,
+  Search,
+  Video,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -15,6 +25,8 @@ import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { ApiError } from '@/lib/api-client';
 import { getConversationSubtitle, getConversationTitle, getOtherMember } from '@/lib/conversation';
 import { formatConversationTime } from '@/lib/format-time';
+import { isConversationMuted } from '@/lib/notifications';
+import { useCall } from '@/providers/call-provider';
 import { useSocket } from '@/providers/socket-provider';
 import { useAuthStore } from '@/stores/auth-store';
 
@@ -28,6 +40,7 @@ export function ConversationView({
   const user = useAuthStore((state) => state.user);
   const conversationQuery = useConversation(conversationId);
   const { presence } = useSocket();
+  const { callState, startCall } = useCall();
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -96,6 +109,10 @@ export function ConversationView({
   const title = getConversationTitle(conversation, user.id);
   const baseSubtitle = getConversationSubtitle(conversation, user.id);
   const other = conversation.type === 'DIRECT' ? getOtherMember(conversation, user.id) : null;
+  const callPeer =
+    conversation.members.length === 2
+      ? (conversation.members.find((member) => member.userId !== user.id) ?? null)
+      : null;
   const avatarName = other?.user.name ?? title;
   const avatarUrl = other ? other.user.avatarUrl : conversation.avatarUrl;
   const onlineCount = conversation.members.filter(
@@ -122,9 +139,67 @@ export function ConversationView({
         <UserAvatar name={avatarName} src={avatarUrl} />
 
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-sm font-semibold">{title}</h1>
+          <div className="flex items-center gap-1.5">
+            <h1 className="truncate text-sm font-semibold">{title}</h1>
+            {isConversationMuted(conversation.mutedUntil) ? (
+              <BellOff
+                className="size-3.5 shrink-0 text-muted-foreground"
+                aria-label="Muted conversation"
+              />
+            ) : null}
+          </div>
           <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
         </div>
+
+        {callPeer ? (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-9 rounded-full"
+              aria-label={`Voice call ${callPeer.user.name}`}
+              title="Voice call"
+              disabled={callState !== 'idle'}
+              onClick={() =>
+                void startCall({
+                  conversationId: conversation.id,
+                  peer: {
+                    userId: callPeer.userId,
+                    name: callPeer.user.name,
+                    avatarUrl: callPeer.user.avatarUrl,
+                  },
+                  mode: 'audio',
+                })
+              }
+            >
+              <Phone className="size-4" aria-hidden="true" />
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="size-9 rounded-full"
+              aria-label={`Video call ${callPeer.user.name}`}
+              title="Video call"
+              disabled={callState !== 'idle'}
+              onClick={() =>
+                void startCall({
+                  conversationId: conversation.id,
+                  peer: {
+                    userId: callPeer.userId,
+                    name: callPeer.user.name,
+                    avatarUrl: callPeer.user.avatarUrl,
+                  },
+                  mode: 'video',
+                })
+              }
+            >
+              <Video className="size-4" aria-hidden="true" />
+            </Button>
+          </>
+        ) : null}
 
         <Button
           type="button"

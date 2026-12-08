@@ -6,6 +6,7 @@ import { sendSuccess } from '../../lib/api-response.js';
 import { AppError } from '../../lib/errors.js';
 import { requireAuth, requireVerifiedEmail } from '../../middleware/auth.js';
 import {
+  clearReadNotifications,
   listNotifications,
   markNotificationRead,
   markNotificationsRead,
@@ -37,4 +38,9 @@ notificationsRouter.post('/:id/read', async (req, res) => {
   const notificationId = z.uuid().parse(req.params.id);
   await markNotificationRead(userId(req), notificationId);
   sendSuccess(res, { read: true });
+});
+
+notificationsRouter.delete('/', async (req, res) => {
+  const deleted = await clearReadNotifications(userId(req));
+  sendSuccess(res, { deleted });
 });

@@ -1,6 +1,18 @@
+import type {
+  CallEndedEvent,
+  CallInviteEvent,
+  CallResponseEvent,
+  CallSignalEvent,
+} from '../dto/calls.js';
 import type { ConversationDTO } from '../dto/conversations.js';
 import type { ConversationUpdatedEvent, MessageDTO } from '../dto/messages.js';
 import type { NotificationDTO } from '../dto/notifications.js';
+import type {
+  CallEndInput,
+  CallInviteInput,
+  CallRespondInput,
+  CallSignalInput,
+} from '../schemas/calls.js';
 import type { SendMessageInput } from '../schemas/messages.js';
 
 export type Ack<T> =
@@ -50,6 +62,13 @@ export interface ClientToServerEvents {
   ) => void;
   'typing:start': (input: { conversationId: string }) => void;
   'typing:stop': (input: { conversationId: string }) => void;
+  'call:invite': (
+    input: CallInviteInput,
+    ack: (response: Ack<{ callId: string; peerUserId: string }>) => void,
+  ) => void;
+  'call:respond': (input: CallRespondInput, ack: (response: Ack<null>) => void) => void;
+  'call:end': (input: CallEndInput, ack?: (response: Ack<null>) => void) => void;
+  'call:signal': (input: CallSignalInput) => void;
 }
 
 export interface ServerToClientEvents {
@@ -58,11 +77,16 @@ export interface ServerToClientEvents {
   'conversation:updated': (payload: ConversationUpdatedEvent) => void;
   'conversation:synced': (payload: { conversation: ConversationDTO }) => void;
   'conversation:removed': (payload: { conversationId: string }) => void;
+  'conversation:muted': (payload: { conversationId: string; mutedUntil: string | null }) => void;
   'receipt:updated': (payload: ReceiptUpdate) => void;
   'typing:updated': (payload: TypingUpdate) => void;
   'presence:updated': (payload: PresenceState) => void;
   'presence:snapshot': (payload: { users: PresenceState[] }) => void;
   'notification:new': (payload: { notification: NotificationDTO }) => void;
+  'call:incoming': (payload: CallInviteEvent) => void;
+  'call:answered': (payload: CallResponseEvent) => void;
+  'call:ended': (payload: CallEndedEvent) => void;
+  'call:signal': (payload: CallSignalEvent) => void;
   'auth:expired': () => void;
 }
 
@@ -78,4 +102,9 @@ export interface SocketData {
   joinedConversationIds?: Set<string>;
   messageTimestamps?: number[];
   typingTimestamps?: number[];
+  activeCall?: {
+    callId: string;
+    conversationId: string;
+    peerUserId: string;
+  };
 }
